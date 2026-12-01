@@ -19,7 +19,9 @@ Schema "scrims/1" (top-level keys):
   interfaces    [{id, significant, segments, residues, n_patches, channels,
                   partners: [{id, interactor, identity, ranges: [[start, end, tier, letters]],
                               n_high, n_medium, n_low, bait_residues, n_pairs, best_pae,
-                              median_pae}] | null (no pairwise PAE: unknown, not empty),
+                              median_pae, pairs: [[bait residue, partner residue, PAE]]}]
+                  | null (no pairwise PAE: unknown, not empty); pairs = the confident pairs behind n_pairs,
+                  as pairs.tsv (2026-12-01),
                   motif: null (no partner touches it, or the engine did not run) |
                          {panel1: [{pos, n_groups, agree, q, letters, letters_grouped}],
                           (letters = share of partner residues at the bait residue; letters_grouped =
@@ -145,7 +147,7 @@ def document(res):
             {"id": a["prediction"], "interactor": a["interactor"], "identity": res.identities.get(a["prediction"]),
              "ranges": a["ranges"], "n_high": a["n_high"], "n_medium": a["n_medium"], "n_low": a["n_low"],
              "bait_residues": a["bait_residues"], "n_pairs": a["n_pairs"],
-             "best_pae": _f(a["best_pae"]), "median_pae": _f(a["median_pae"])} for a in anns]
+             "best_pae": _f(a["best_pae"]), "median_pae": _f(a["median_pae"]), "pairs": a["pairs"]} for a in anns]
         r = (eng.get("ifaces") or {}).get(iid)
         motif = None
         if r is not None:
@@ -187,7 +189,7 @@ def label(identity, pred):
 
 
 def write_tables(doc, outdir):
-    """partners.tsv, bait_side.tsv and motifs.tsv from an `scrims/1` document."""
+    """partners.tsv, pairs.tsv, bait_side.tsv and motifs.tsv from an `scrims/1` document."""
     def tsv(name, header, rows):
         with open(outdir / name, "w", newline="") as fh:
             w = csv.writer(fh, delimiter="\t")
@@ -203,6 +205,11 @@ def write_tables(doc, outdir):
                          ";".join(map(str, a["bait_residues"]))])
     tsv("partners.tsv", ["interface", "prediction", "partner", "uniprot", "n_high", "n_medium", "n_low",
                          "best_pae", "median_pae", "ranges(start-end:tier:sequence)", "bait_residues"], rows)
+    # 2026-12-01: one row per confident pair (PAE <= 10 A at the default d0): which bait residue binds which
+    # partner residue
+    rows = [[i["id"], a["id"], label(a["identity"], a["id"]), b, r, pae]
+            for i in doc["interfaces"] for a in i["partners"] or [] for b, r, pae in a["pairs"]]
+    tsv("pairs.tsv", ["interface", "prediction", "partner", "bait_residue", "partner_residue", "pae"], rows)
     rows = []
     for i in doc["interfaces"]:
         for c in (i["motif"] or {}).get("panel1", []):

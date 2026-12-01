@@ -65,7 +65,11 @@ def _partner_annotation(iface, iface_res, pairs, int_seq, d0_signal, tau_in, tau
                     'n_high': tl.count('H'), 'n_medium': tl.count('M'), 'n_low': tl.count('L'),
                     'bait_residues': sorted({int(x) for x in b[conf]}),
                     'n_pairs': int(conf.sum()), 'best_pae': float(pae.min()),
-                    'median_pae': float(np.median(pae[conf]))})
+                    'median_pae': float(np.median(pae[conf])),
+                    # 2026-12-01: the confident pairs themselves (the n_pairs above), [bait residue,
+                    # partner residue, PAE in A], sorted -- which bait residue binds which partner residue
+                    'pairs': sorted([int(x), int(y), round(float(z), 2)]
+                                    for x, y, z in zip(b[conf], j[conf], pae[conf]))})
     out.sort(key=lambda d: (-d['n_high'], -d['n_medium'], d['best_pae'], d['prediction']))
     return out
 
@@ -81,6 +85,8 @@ def build_partner_annotations(interfaces, iface_res, pairs, int_seq,
         'L' s < tau_in. `ranges` = exact runs of consecutive same-tier residues,
         [start, end, tier, one-letter sequence]; nothing is merged across gaps.
       * `bait_residues`, `n_pairs`, `median_pae` count only pairs at s >= tau_in.
+      * `pairs` = those confident pairs, [bait residue, partner residue, PAE (A, 2 dec.)],
+        sorted; len(pairs) == n_pairs (2026-12-01).
 
     `pairs` = {prediction: (bait_res, partner_res, pae) | None}. Returns None per
     interface when NO prediction has pairwise PAE: the partner side is unknown there,
