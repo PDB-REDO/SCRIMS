@@ -346,6 +346,7 @@ def test_identities_follow_sequence_not_the_header_chain_link():
 def test_quality_rank_against_the_fixed_reference():
     """'top N %' counts the reference motifs at least as informative, this one included (2026-10-12)."""
     from scrims.motif_align import QUALITY_REFERENCE, quality_top
-    assert len(QUALITY_REFERENCE) == 51 and QUALITY_REFERENCE == sorted(QUALITY_REFERENCE)
-    assert quality_top(99) == 2 and quality_top(0) == 100
-    assert quality_top(6.699) == 27          # VAPA I1 FFAT: 13 reference motifs above it
+    # 2026-12-02: reference recomputed with every partner counted once (78 motifs; one of them scores 0.0)
+    assert len(QUALITY_REFERENCE) == 78 and QUALITY_REFERENCE == sorted(QUALITY_REFERENCE)
+    assert quality_top(99) == 1 and quality_top(0) == 99
+    assert quality_top(6.699) == 41          # 31 reference motifs above 6.699 bits

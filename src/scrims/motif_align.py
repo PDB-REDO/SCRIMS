@@ -372,7 +372,7 @@ def motif_quality(al, ids=None):
     columns, every partner counted once (since 2026-12-02; before, paralog groups counted once) -- so a long stretch
     (many weak columns) does not inflate it. Per column: per-partner frequencies and the exact small-sample correction
     (scrims.logo, the bait-side classic logo's maths); only columns held by >= 2 partners.
-    Over the 31-protein bundle: 0.6-10.7, median 4.3. Same as website motifAlign.ts motifQuality."""
+    Over the 31-protein bundle at 0.12: 0.0-12.2, median 4.5. Same as website motifAlign.ts motifQuality."""
     from scrims.logo import group_weighted, info_content
     cars = [c for c in al["carriers"] if c["aligned"] and (ids is None or c["id"] in ids)]
     R = []
@@ -387,10 +387,11 @@ def motif_quality(al, ids=None):
 
 
 # QUALITY RANK (2026-10-12, user's PI: "add significance to the bits"; user: options A + C): the bits are a size, not
-# a test, so the report shows them with the motif's rank among a FIXED reference set -- the quality of the 51 motifs of
-# viz_int's 31-protein bundle (website build 5QTT16Cxi5JSHNQT6XX_r, 2026-10-12) -- and the significance the motif already
+# a test, so the report shows them with the motif's rank among a FIXED reference set -- the quality of the motifs of
+# viz_int's 31-protein bundle (first: 51 motifs, website build 5QTT16Cxi5JSHNQT6XX_r, 2026-10-12; recomputed 2026-12-02
+# with every partner counted once: the 78 motifs of the same 31 baits in their schema-0.12 documents) -- and the significance the motif already
 # has (its strongest element's BH q, report/motifs.tsv). Same as website motifAlign.ts QUALITY_REFERENCE / qualityTop.
-QUALITY_REFERENCE = [0.568, 0.568, 1.135, 1.395, 1.499, 1.518, 1.895, 1.895, 2.054, 2.054, 2.084, 2.253, 2.271, 2.272, 2.377, 2.621, 2.621, 2.621, 2.651, 2.972, 3.189, 3.189, 3.54, 3.844, 4.128, 4.295, 4.373, 4.514, 4.532, 4.656, 5.198, 5.419, 5.44, 6.206, 6.304, 6.505, 6.596, 6.699, 6.719, 6.894, 7.261, 7.602, 7.72, 7.957, 8.245, 8.433, 8.867, 8.889, 9.279, 10.08, 10.731]
+QUALITY_REFERENCE = [0.0, 0.568, 1.135, 1.135, 1.135, 1.313, 1.488, 1.656, 1.703, 1.703, 2.054, 2.054, 2.054, 2.054, 2.271, 2.53, 2.621, 2.653, 2.845, 2.895, 2.895, 2.972, 2.972, 2.972, 2.972, 3.174, 3.386, 3.528, 3.54, 3.571, 3.594, 3.706, 4.046, 4.059, 4.139, 4.448, 4.458, 4.494, 4.521, 4.521, 5.039, 5.409, 5.489, 5.593, 5.822, 6.017, 6.616, 6.74, 6.748, 6.803, 7.045, 7.057, 7.079, 7.43, 7.492, 7.541, 7.551, 7.631, 7.666, 7.753, 7.963, 8.474, 8.547, 9.119, 9.132, 9.265, 9.957, 10.134, 10.353, 10.569, 10.609, 10.64, 10.753, 11.074, 11.385, 11.725, 12.051, 12.233]
 
 
 def quality_top(q):
