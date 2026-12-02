@@ -8,10 +8,10 @@ show the same thing.
                                  one interface lane
   interface_card(doc, i, path)   one interface: bait-side view in the website's default
                                  "evidence view" (Panel 1 letter columns, height ~
-                                 sqrt(groups), * q < 0.05, hatched = untested, the bait
+                                 sqrt(partners), * q < 0.05, hatched = untested, the bait
                                  residue as a Zappo box), motif lanes, the relations line,
                                  then per motif its partner-sequence logo in the default
-                                 "classic" view (bits, group-weighted, exact small-sample
+                                 "classic" view (bits, per partner, exact small-sample
                                  correction, scaled to its tallest column) over the
                                  per-carrier table in the same columns
   partner_strips(doc, i, path)   every prey at the interface with its tiered residue
@@ -42,6 +42,12 @@ from scrims.logo import bits_axis_max, build_stack, group_weighted, info_content
 
 CONF_LO, CONF_HI = "#f7fcf5", "#00441b"
 RMSF_LO, RMSF_HI = "#efedf5", "#3f007d"
+# 2026-12-02: the motif's `kind` (scrims.disorder) as shown
+KIND_TEXT = {"linear": "Linear motif", "mixed": "Mixed", "domain-like": "Domain-like",
+             "too few partners with data": "too few partners with monomer data", "no data": "no monomer data",
+             "not computed": "linear / domain-like not computed"}
+
+
 def motif_label(mid):
     """'M1' -> 'Motif 1' (2026-10-12, user's PI: "M1 is not obvious"; as the report and website); data ids stay M1."""
     return f"Motif {mid[1:]}" if mid[:1] == "M" and mid[1:].isdigit() else mid
@@ -287,12 +293,12 @@ def _draw_bait_side(cv, entry, seq, x0, y0):
             x += JUMP_W
         xs.append(x)
         x += COL_W
-    max_g = max([1] + [c["n_groups"] for c in cols])
+    max_g = max([1] + [c["n_partners"] for c in cols])
     y_logo = y0 + ROW_GROUPS + ROW_SIG
     y_bait = y_logo + LOGO_H
     y_num = y_bait + ROW_BAIT
     y_lanes = y_num + ROW_NUM + 4
-    for lab, yy, hh in (("groups", y0, ROW_GROUPS), (f"✱ q < {Q_SIG}", y0 + ROW_GROUPS, ROW_SIG),
+    for lab, yy, hh in (("partners", y0, ROW_GROUPS), (f"✱ q < {Q_SIG}", y0 + ROW_GROUPS, ROW_SIG),
                         ("partner residues", y_logo, LOGO_H), ("bait residue", y_bait, ROW_BAIT),
                         ("position", y_num, ROW_NUM)):
         cv.text(x0 - 8, yy + hh / 2, lab, size=6.5, color=INK3, ha="right", va="center")
@@ -300,14 +306,14 @@ def _draw_bait_side(cv, entry, seq, x0, y0):
         X = x0 + cx
         untested = c["q"] is None
         sig = not untested and c["q"] < Q_SIG
-        col_h = LOGO_H * math.sqrt(c["n_groups"] / max_g)
+        col_h = LOGO_H * math.sqrt(c["n_partners"] / max_g)
         if sig:
             cv.rect(X, y_logo - 1, COL_W, LOGO_H + 2, fc="#e6ebf2", lw=0)
             cv.rect(X + 1, y_logo + LOGO_H, COL_W - 2, 2, fc=INK, lw=0)
             cv.text(X + COL_W / 2, y0 + ROW_GROUPS + ROW_SIG - 2, "✱", size=7, color=INK, ha="center")
         if untested:
             cv.rect(X, y_logo, COL_W, LOGO_H, fc="none", ec="#d6d9de", lw=0, hatch="////")
-        cv.text(X + COL_W / 2, y0 + ROW_GROUPS - 3, str(c["n_groups"]), size=6, ha="center",
+        cv.text(X + COL_W / 2, y0 + ROW_GROUPS - 3, str(c["n_partners"]), size=6, ha="center",
                 color="#a3a9b1" if untested else INK2)
         tot = sum(c["letters"].values()) or 1
         cv.stack([(l, v / tot * col_h) for l, v in c["letters"].items()], X, y_logo + LOGO_H, COL_W, grey=untested)
@@ -345,7 +351,7 @@ def _partner_cols(al):
 
 
 def _logo_height(al):
-    """Height _draw_partner_logo uses (axis note + groups row + logo + offsets); kept for callers
+    """Height _draw_partner_logo uses (axis note + partners row + logo + offsets); kept for callers
     that lay out the logo themselves (paper/make_figure1.py)."""
     return 16 + 12 + PLOGO_H + 12 + 6
 
@@ -407,15 +413,19 @@ def _letters_of(partners):
     return out
 
 
-def _draw_carrier_table(cv, al, x0, y0, name, uni, seqs):
-    """One row per carrier, in the logo's columns: gene, UniProt, paralog group (gN when the
-    group has > 1 carrier here), reading arrow, residue range, its letter at each offset
-    ('·' when absent) and its actual segment with the motif residues bold. Returns height."""
-    gno, gsz = {}, {}
+def _draw_carrier_table(cv, al, x0, y0, name, uni, seqs, family_of=None):
+    """One row per carrier, in the logo's columns: gene, UniProt, paralog family (F1, F2 ... when the
+    family has > 1 carrier here; the motif's `paralogs`, scrims.paralogs -- annotation only, every partner
+    counts once), reading arrow, residue range, its letter at each offset ('·' when absent) and its actual
+    segment with the motif residues bold. Rows ordered by family. Returns height."""
+    fam = {c["id"]: (family_of or {}).get(c["id"], c["id"]) for c in al["carriers"]}
+    fsz = {}
+    for f_ in fam.values():
+        fsz[f_] = fsz.get(f_, 0) + 1
+    order = {}
     for c in al["carriers"]:
-        gno.setdefault(c["group"], len(gno) + 1)
-        gsz[c["group"]] = gsz.get(c["group"], 0) + 1
-    rows = sorted(al["carriers"], key=lambda c: gno[c["group"]])
+        order.setdefault(fam[c["id"]], len(order))
+    rows = sorted(al["carriers"], key=lambda c: order[fam[c["id"]]])
     seg_x = x0 + _logo_width(al) + 10
     cv.text(16, y0 + 9, f"Carriers ({len(rows)})", size=7, color=INK2, weight="bold")
     y = y0 + 14
@@ -427,8 +437,8 @@ def _draw_carrier_table(cv, al, x0, y0, name, uni, seqs):
         u = uni.get(car["id"])
         if u and u != nm:
             cv.text(84, yc, u, size=5.8, color=INK3, va="center", family="monospace")
-        if gsz[car["group"]] > 1:
-            cv.text(126, yc, f"g{gno[car['group']]}", size=5.8, color=INK2, va="center", family="monospace",
+        if fsz[fam[car["id"]]] > 1:
+            cv.text(126, yc, fam[car["id"]], size=5.8, color=INK2, va="center", family="monospace",
                     bbox=dict(boxstyle="round,pad=0.15", fc="none", ec=INK3, ls="--", lw=0.5))
         cv.text(146, yc, "→" if car["dir"] == 1 else "←", size=7.5, color=INK2, va="center", weight="bold")
         lo, hi = car["residues"][0], car["residues"][-1]
@@ -531,8 +541,13 @@ def interface_card(doc, iface_index, path, dpi=200):
     for m in entry["motifs"]:
         al = entry["alignments"][m["id"]]
         cv.line([16, W - 16], [y - 8, y - 8], color=LINE, lw=0.8)
-        head = (f"{len(m['positions'])} bait res · {m['n_groups']} group{'s' if m['n_groups'] != 1 else ''} · "
-                f"{len(m['carriers'])} carrier{'s' if len(m['carriers']) != 1 else ''}"
+        kd, pg = m.get("kind") or {}, m.get("paralogs") or {}
+        head = (f"{len(m['positions'])} bait res · {len(m['carriers'])} partner{'s' if len(m['carriers']) != 1 else ''}"
+                + (f" · {pg['n_families']} famil{'ies' if pg['n_families'] != 1 else 'y'} · "
+                   f"{pg['n_partners_with_paralog']} with a paralog here (largest family {pg['largest_family']})" if pg else "")
+                + (f" · {KIND_TEXT.get(kd['label'], kd['label'])}"
+                   + (f" ({kd['n_partners_disordered']} of {kd['n_partners_with_data']} partners disordered)"
+                      if kd["label"] in ("linear", "mixed", "domain-like") else "") if kd else "")
                 + (" · bipartite" if m["bipartite"] else "")
                 + "".join(f" · linked by {x}" for x in m["linked_by"]))
         cv.text(16, y + 4, motif_label(m["id"]), size=9, weight="bold")
@@ -549,15 +564,15 @@ def interface_card(doc, iface_index, path, dpi=200):
         cv.text(16, y + 18, note, size=7, color=INK3)
         y += 26
         y += _draw_partner_logo(cv, al, 16 + PLEFT, y)
-        y += _draw_carrier_table(cv, al, 16 + PLEFT, y, name, uni, seqs) + 16
+        y += _draw_carrier_table(cv, al, 16 + PLEFT, y, name, uni, seqs, (m.get("paralogs") or {}).get("family_of")) + 16
     cv.text(16, y, f"Motif engine {doc['params'].get('motif_engine')} · contact Cβ–Cβ ≤ "
-            f"{doc['params'].get('motif_touch_cb')} Å · partners ≥ {round(100 * doc['params'].get('motif_id_group', 0))}% "
-            f"identical = one group · {doc['params'].get('motif_n_perm')} letter shuffles", size=6.5, color=INK3)
+            f"{doc['params'].get('motif_touch_cb')} Å · every partner counts once · "
+            f"{doc['params'].get('motif_n_perm')} letter shuffles", size=6.5, color=INK3)
     for k, t in enumerate([
-            "bait side (evidence view): column height ∝ √ groups (busiest = full), letters = shares",
-            f"✱ q < {Q_SIG} vs letter shuffles · hatched = untested (< 3 groups) · grey band on top = letters too small to draw",
+            "bait side (evidence view): column height ∝ √ partners (busiest = full), letters = shares",
+            f"✱ q < {Q_SIG} vs letter shuffles · hatched = untested (< 3 partners) · grey band on top = letters too small to draw",
             "partner side (classic logo): bits = log2 20 − (H + e(n)), exact small-sample correction e(n); "
-            "related partners count once",
+            "every partner counts once · F1, F2 = paralog families (annotation only)",
             "→ carrier read N→C, ← read backwards (antiparallel, flipped) · bold = motif residues, grey · = outside "
             "the partner's listed ranges"]):
         cv.text(16, y + 12 * (k + 1), t, size=6.5, color=INK3)

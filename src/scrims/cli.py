@@ -1,7 +1,8 @@
 """
 Command line: one screen in, a figure and the called sites out.
 
-    scrims run SCREEN_DIR -o OUTDIR
+    scrims run SCREEN_DIR -o OUTDIR [--monomers TABLE]
+    scrims monomers MODEL_DIR -o TABLE      (once: DSSP over monomer models, e.g. an AlphaFold DB proteome)
 
 Writes, in OUTDIR:
     scrims.json   everything below in one versioned document (schema scrims/1)
@@ -14,8 +15,9 @@ Writes, in OUTDIR:
     sites.tsv        one row per called site, with significance, channel and interface
     interfaces.tsv   one row per 3-D interface, with its member segments
     partners.tsv     one row per interface x prey: tiered residue ranges
-    bait_side.tsv    one row per interface x bait residue: groups, agreement, q, prey letters (raw and group-weighted)
-    motifs.tsv       one row per motif: bait residues, groups, carriers, prey consensus
+    bait_side.tsv    one row per interface x bait residue: partners, agreement, q, prey letters
+    motifs.tsv       one row per motif: bait residues, partners, linear / mixed / domain-like, paralog families,
+                     prey consensus
     matrix.npz       M_pae (raw Angstrom, NaN = no contact), M_signal, res_ids, preds
     summary.json     bait, parameters, counts, and every skipped prediction with a reason
 """
@@ -94,8 +96,16 @@ def main(argv=None):
     run.add_argument("--bait-domains", dest="bait_domains", default=DEFAULTS["bait_domains"],
                      help="the bait's Pfam / InterPro accessions (e.g. PF00635,IPR000535): evidence for the "
                           "known-motif suggestion (does the bait carry the domain ELM lists?); optional")
+    run.add_argument("--monomers", dest="monomers", type=str, default=None,
+                     help="monomer table from `scrims monomers` (e.g. the AlphaFold DB proteome of the partners): "
+                          "labels each motif linear / mixed / domain-like; without it the label is 'not computed'")
+    mono = sub.add_parser("monomers", help="build the monomer table once: DSSP over a folder of monomer models")
+    mono.add_argument("model_dir", type=Path, help="folder of AF-<accession>-F1-model_v<N>.cif[.gz] files")
+    mono.add_argument("-o", "--out", type=Path, required=True)
+    mono.add_argument("--workers", type=int, default=8)
+    mono.add_argument("--source", default="", help="provenance text stored with the table (e.g. the archive name)")
     for k, v in DEFAULTS.items():
-        if k in ("bait_chain", "source", "motif_engine", "foldseek_bin", "motif_ss", "bait_domains"):
+        if k in ("bait_chain", "source", "motif_engine", "foldseek_bin", "motif_ss", "bait_domains", "monomers"):
             continue
         if isinstance(v, bool):
             run.add_argument(f"--{k.replace('_', '-')}", dest=k,
@@ -105,6 +115,12 @@ def main(argv=None):
         else:
             run.add_argument(f"--{k.replace('_', '-')}", dest=k, type=type(v), default=v)
     a = ap.parse_args(argv)
+    if a.cmd == "monomers":
+        from scrims.disorder import build_monomer_table
+        meta = build_monomer_table(a.model_dir, a.out, workers=a.workers, source=a.source)
+        print(f"{meta['entries']} monomer entries ({meta['n_errors']} failed, "
+              f"{meta['fragmented_accessions_left_out']} fragmented accessions left out) -> {a.out}")
+        return 0
 
     params = {k: getattr(a, k) for k in DEFAULTS}
     if params["motif_engine"] == "none":

@@ -74,14 +74,19 @@ DEFAULTS = dict(
     # motif engine (scrims.motifs), on every interface: "c" (amino acids, BLOSUM62) or "3di_aa"
     # (amino acid + Foldseek 3Di of the partner chain at weight motif_w3di; needs Foldseek), or
     # None to skip. The validated viz_int settings (VALIDATION_LOG 2026-10-01/02).
+    # Every partner counts once (2026-12-02: partner grouping removed; related partners are reported per motif,
+    # scrims.paralogs).
     motif_engine="c", motif_n_perm=1000, motif_max_span=10, motif_touch_cb=7.0,
-    motif_id_group=0.40, motif_w3di=1 / 3, motif_el_filter=True, foldseek_bin=None,
+    motif_w3di=1 / 3, motif_el_filter=True, foldseek_bin=None,
     # the motif null's secondary structure: "dssp" (validated; letters shuffled within helix /
     # strand / other; needs mkdssp) or "none" (one pool; no external program; not validated)
     motif_ss="dssp",
     # the bait's domains for the known-motif suggestion's domain evidence (scrims.motif_candidates):
     # Pfam / InterPro accessions, e.g. "PF00635,IPR000535"; "" = unknown (the suggestion still runs)
     bait_domains="",
+    # per motif, linear / mixed / domain-like from the partners' MONOMER models (scrims.disorder): a table built once
+    # by `scrims monomers` (e.g. from the AlphaFold DB proteome archive); None = the label is "not computed"
+    monomers=None,
 )
 
 
@@ -344,7 +349,7 @@ def analyze(screen_dir, **overrides) -> Result:
                         p["motif_engine"], screen_dir.name, eng_ifaces, pairs, int_seq, cif_of, bait,
                         loaded[3], loaded[4], foldseek_bin=p["foldseek_bin"],
                         params=dict(N_PERM=p["motif_n_perm"], MAX_SPAN=p["motif_max_span"],
-                                    TOUCH_CB=p["motif_touch_cb"], ID_GROUP=p["motif_id_group"],
+                                    TOUCH_CB=p["motif_touch_cb"],
                                     W3DI=p["motif_w3di"], EL_FILTER=p["motif_el_filter"],
                                     SS=p["motif_ss"]))
                     # every partner residue touching each bait residue (the engine's rule); the engine keeps one per
@@ -370,6 +375,8 @@ def analyze(screen_dir, **overrides) -> Result:
                         r["touch"] = touch
             rmsf = global_rmsf(cif_of, bait, binder_preds)
             identities = _identities(screen_dir, bait, cif_of)
+            if motifs:
+                _annotate_motifs(motifs, int_seq, p["monomers"])
     elif binder_preds:
         with tempfile.TemporaryDirectory() as tmp:
             cif_of = {pr: readers.model_cif(screen_dir, pr, tmp) for pr in binder_preds}
@@ -386,6 +393,28 @@ def analyze(screen_dir, **overrides) -> Result:
                   source=p["source"], sites=sites, interfaces=ifaces, skipped=skipped,
                   single_pair=single, iface_res=iface_res, partners=partners, motifs=motifs,
                   int_seq=int_seq, rmsf=rmsf, identities=identities)
+
+
+def _annotate_motifs(motifs, int_seq, monomers):
+    """Per engine motif (2026-12-02), annotation only -- never used by the statistics:
+    `kind`      linear / mixed / domain-like from each partner's monomer model (scrims.disorder);
+    `paralogs`  which of its partners are related (scrims.paralogs)."""
+    from scrims.disorder import MonomerTable, classify_motif, partner_sequence
+    from scrims.paralogs import Identities, paralog_summary
+    from scrims.structures import aa1
+    table = MonomerTable(monomers) if monomers else None
+    one = {pr: {r: aa1(n) for r, n in s.items()} for pr, s in int_seq.items()}
+    full = {pr: partner_sequence(s) for pr, s in one.items()}
+    ident = Identities({pr: "".join(s[k] for k in sorted(s)) for pr, s in one.items()})
+    for r in (motifs.get("ifaces") or {}).values():
+        if not r:
+            continue
+        touch = r.get("touch") or {}
+        for m in r["panel2"]["shuffle"].get("motifs", []):
+            pos = {int(x) for x in m["positions"]}
+            touching = {c: {b: rs for b, rs in (touch.get(c) or {}).items() if int(b) in pos} for c in m["carriers"]}
+            m["kind"] = classify_motif(m["carriers"], touching, full, table)
+            m["paralogs"] = paralog_summary(m["carriers"], ident)
 
 
 def _identities(screen_dir, bait, cif_of):

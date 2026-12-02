@@ -45,7 +45,7 @@ clash on one bait position).
      the previous one; ties -> keep the direction, then the offset, then the smallest change, then
      the lower offset. Geometry only. Known motifs (20 classes): register 0.57 -> 0.65.
   3d. N->C DISPLAY (2026-10-09, user: "always show the N to C orientation ... keep the flagging"):
-     if most independent groups read backwards, the whole motif is mirrored so it reads N->C;
+     if most partners read backwards, the whole motif is mirrored so it reads N->C;
      `flipped` = True flags that its partners run against the bait (antiparallel). Carriers read
      against the motif keep dir = -1 (shown <-). `subgroup_flip[k]` says whether binding sub-group k
      needs the same mirror when shown alone (its own majority).
@@ -55,14 +55,14 @@ clash on one bait position).
      E348/E349 on bait 54) that lie between the carrier's first and last map residue -- lands at
      dir x (residue - its reference residue) + reference offset. k = carriers with
      a residue there, n = aligned carriers. Runs of > MAX_EMPTY empty offsets
-     collapse into one gap column. Only offsets held by >= MIN_COL_GROUPS independent
-     groups become columns (2026-10-07: one group = 0 bits, i.e. blank space).
+     collapse into one gap column. Only offsets held by >= MIN_COL_PARTNERS partners become
+     columns (2026-10-07: one partner = 0 bits, i.e. blank space; every partner counts once since 2026-12-02).
 Letters come from the partner annotation's `ranges`; a residue outside them is '?'.
 
 Per carrier the result also keeps (website 2026-10-07) `map` {bait position: partner
 residue} (merged over the motif's elements; drives the bait-side view filtered to one
 motif) and `cells` {logo offset: the carrier's letter there} (drives the per-carrier
-table and the group-weighted classic logo; empty for an unaligned carrier). Keys are
+table and the classic logo; empty for an unaligned carrier). Keys are
 strings, as in JSON.
 
 Iteration order matters for step 3's tie-break and mirrors JavaScript: a map's
@@ -73,7 +73,7 @@ keys that way), elements in the motif's order, carriers in first-seen order.
 from __future__ import annotations
 
 MAX_EMPTY = 4
-MIN_COL_GROUPS = 2
+MIN_COL_PARTNERS = 2
 SUBGROUP_CUT = 0.7
 
 
@@ -102,7 +102,7 @@ def _letter_lookup(partners):
 
 def align_motif(entry, motif, partners):
     """`entry` = one interface's motif record ({'elements': [{'orientation', 'carriers':
-    [{'id', 'group', 'map': {bait position: partner residue}}]}], ...}); `motif` = one of
+    [{'id', 'map': {bait position: partner residue}}]}], ...}); `motif` = one of
     its motifs ({'elements': [element indices], 'carriers': [ids]}); `partners` = that
     interface's partner annotation (dicts with 'id' or 'prediction', and 'ranges').
     Returns the alignment dict: anchor, anchor_carriers, orientation, n, carriers, columns,
@@ -111,8 +111,7 @@ def align_motif(entry, motif, partners):
     meta, maps = {}, {}
     for e in els:
         for c in e["carriers"]:
-            meta.setdefault(c["id"], {"group": c.get("group"), "gene": c.get("gene"),
-                                      "uniprot": c.get("uniprot")})
+            meta.setdefault(c["id"], {"gene": c.get("gene"), "uniprot": c.get("uniprot")})
             m = maps.setdefault(c["id"], {})
             for p in sorted(c["map"], key=lambda k: int(k)):
                 if int(p) not in m:
@@ -220,10 +219,7 @@ def align_motif(entry, motif, partners):
 
     # 3d: show the motif N->C; flag when its partners run against the bait
     def backwards(ids):
-        net = {}
-        for i in ids:
-            net[meta[i]["group"]] = net.get(meta[i]["group"], 0) + dirs[i]
-        return sum(v < 0 for v in net.values()) > sum(v > 0 for v in net.values())
+        return sum(dirs[i] < 0 for i in ids) > sum(dirs[i] > 0 for i in ids)
     flipped = backwards([i for i in order if i in ref])
     if flipped:
         for i in ref:
@@ -254,13 +250,13 @@ def align_motif(entry, motif, partners):
                 cm = by_offset.setdefault(o, {})
                 cm[ch] = cm.get(ch, 0) + 1
                 k_at[o] = k_at.get(o, 0) + 1
-                g_at.setdefault(o, set()).add(meta[i]["group"])
+                g_at.setdefault(o, set()).add(i)
         carriers.append({"id": i, **meta[i], "residues": residues, "letters": letters,
                          "aligned": r0 is not None, "dir": d,
                          "map": {str(p): r for p, r in sorted(m.items())}, "cells": cells,
                          "ref": list(r0) if r0 else None})
 
-    offs = sorted(o for o in by_offset if len(g_at[o]) >= MIN_COL_GROUPS) or sorted(by_offset)
+    offs = sorted(o for o in by_offset if len(g_at[o]) >= MIN_COL_PARTNERS) or sorted(by_offset)
     columns = []
     for n, o in enumerate(offs):
         if n > 0:
@@ -294,7 +290,7 @@ def align_motif(entry, motif, partners):
 
 def _col_freq(cars, offset):
     from scrims.logo import group_weighted
-    return group_weighted([(c["cells"][str(offset)], c["group"]) for c in cars if str(offset) in c["cells"]])
+    return group_weighted([(c["cells"][str(offset)], c["id"]) for c in cars if str(offset) in c["cells"]])
 
 
 SIMILAR = set("AS DE DN EK EQ FW FY HN HY IL IM IV KQ KR LM LV MV NS QR ST WY".split())   # amino-acid pairs with BLOSUM62 >= 1 (Biopython BLOSUM62)
@@ -349,7 +345,7 @@ def motif_consensus(al, ids=None):
 
 def best_example(al, ids=None):
     """BEST EXAMPLE (2026-10-09, user option C; website bestExample, identical): the carrier id whose letters agree most
-    with the consensus columns (sum of the group-weighted share of its letter); ties -> more columns covered, then id."""
+    with the consensus columns (sum of the share of its letter); ties -> more columns covered, then id."""
     cars = [c for c in al["carriers"] if c["aligned"] and (ids is None or c["id"] in ids)]
     cons = [o for o, t in motif_consensus(al, ids) if o is not None and t not in ("x", "…")]
     if not cons:
@@ -373,9 +369,9 @@ QUALITY_TOP = 5
 
 def motif_quality(al, ids=None):
     """MOTIF QUALITY (2026-10-09, user option C): the information (bits) of the motif's QUALITY_TOP most conserved logo
-    columns, related partners (paralog groups) counted once -- so neither a long stretch (many weak columns) nor a
-    protein family (one sequence repeated) inflates it. Per column: group-weighted frequencies and the exact
-    small-sample correction (scrims.logo, the bait-side classic logo's maths); only columns held by >= 2 groups.
+    columns, every partner counted once (since 2026-12-02; before, paralog groups counted once) -- so a long stretch
+    (many weak columns) does not inflate it. Per column: per-partner frequencies and the exact small-sample correction
+    (scrims.logo, the bait-side classic logo's maths); only columns held by >= 2 partners.
     Over the 31-protein bundle: 0.6-10.7, median 4.3. Same as website motifAlign.ts motifQuality."""
     from scrims.logo import group_weighted, info_content
     cars = [c for c in al["carriers"] if c["aligned"] and (ids is None or c["id"] in ids)]
@@ -383,7 +379,7 @@ def motif_quality(al, ids=None):
     for col in al["columns"]:
         if col["kind"] != "col":
             continue
-        items = [(c["cells"][str(col["offset"])], c["group"]) for c in cars if str(col["offset"]) in c["cells"]]
+        items = [(c["cells"][str(col["offset"])], c["id"]) for c in cars if str(col["offset"]) in c["cells"]]
         freq, n = group_weighted(items)
         if n >= 2:
             R.append(info_content([f for _, f in freq], n))
@@ -417,8 +413,8 @@ def binding_subgroups(al, motif):
     carriers that touch the same bait residues with the same aligned residues bind the same way. Signature = every
     (bait position, logo offset) of a carrier's touching residues (its map when `touching` is absent or flat);
     distance = 1 - Jaccard; average linkage, merged while the closest pair of clusters is <= SUBGROUP_CUT apart (ties ->
-    lowest indices). Geometry only -- letters never decide. Returns [[carrier ids]] for clusters with >= 3 independent
-    groups, largest first; [] when the only such cluster holds >= 75 % of the aligned carriers (no split)."""
+    lowest indices). Geometry only -- letters never decide. Returns [[carrier ids]] for clusters with >= 3 partners
+    (each counts once since 2026-12-02), largest first; [] when the only such cluster holds >= 75 % of the aligned carriers (no split)."""
     cars = [c for c in al["carriers"] if c["aligned"] and c.get("ref")]
     sig = []
     for c in cars:
@@ -444,7 +440,7 @@ def binding_subgroups(al, motif):
             break
         merged = sorted(clusters[bi] + clusters[bj])
         clusters = [c for k, c in enumerate(clusters) if k not in (bi, bj)] + [merged]
-    big = sorted((c for c in clusters if len({cars[i]["group"] for i in c}) >= 3), key=lambda c: (-len(c), c[0]))
+    big = sorted((c for c in clusters if len(c) >= 3), key=lambda c: (-len(c), c[0]))
     if len(big) == 1 and len(big[0]) >= 0.75 * n:
         return []
     return [[cars[i]["id"] for i in c] for c in big]

@@ -5,8 +5,9 @@ src/lib/logo.ts (2026-10-07), so the three draw the same logo.
 
 CLASSIC LOGO (WebLogo-style, Schneider & Stephens 1990): column height = information
 content R = log2(20) - (H + e(n)), floored at 0, with H = -sum f log2 f; letter height
-= f x R. n is the number of INDEPENDENT partner groups (partners >= motif_id_group
-identity count once) and f are the group-weighted frequencies.
+= f x R. n is the number of partners and f are the per-partner frequencies (each partner
+weighs 1, split over its letters there; `group_weighted` keyed by partner id -- partner
+grouping was removed on 2026-12-02).
 
 e(n) is the EXACT small-sample correction: e(n) = log2(20) - E[H_n], with E[H_n] the
 expected entropy of n letters drawn uniformly from 20. By linearity of expectation

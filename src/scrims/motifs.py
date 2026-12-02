@@ -25,26 +25,27 @@ Per confidence interface (every one, significant or not; each result carries the
   positions  the interface's bait residues. A partner residue counts at every bait residue
              it touches: confident pair (s = 1/(1+(PAE/d0)^2) >= tau) with Cb-Cb <= touch_cb
              (virtual Cb for Gly); one vote per partner per position.
-  groups     partners >= id_group sequence identity are one group (paralogs count once).
+  partners   every partner counts once (2026-12-02, user: no grouping; paralogs are NOT merged -- which partners
+             are related is reported per motif as annotation, scrims.paralogs, never used by the statistics).
   letters    engine "c": amino acid, similarity BLOSUM62.
              engine "3di_aa": (amino acid, Foldseek 3Di state of the partner chain on its
              own), similarity BLOSUM62 + w3di x 3Di matrix (the 3Di matrix's spread is ~3x
              BLOSUM62's; w3di = 1/3 gives the two equal weight).
   null       letters shuffled among the residues placed on the interface -- within DSSP class
              (ss="dssp") or all together (ss="none"), see above -- n_perm times; BH over the tests.
-  Panel 1    per bait residue touched by >= min_groups groups: between-group letter agreement
+  Panel 1    per bait residue touched by >= min_partners partners: between-partner letter agreement
              vs the null.
   Panel 2    rules (2-3 positions filled at a constant spacing <= max_span residues along the
-             partner, >= min_groups groups, agreement vs the null) -> parts -> ELEMENTS
-             (assembled when carried by the same groups at a constant short linker, same
+             partner, >= min_partners partners, agreement vs the null) -> parts -> ELEMENTS
+             (assembled when carried by the same partners at a constant short linker, same
              direction and spacing, coherent) -> near-duplicates dropped -> element FILTER:
              a partner stays only if it carries the element (>= 2 and >= half of its positions
-             similar (>= 1) to the other groups' most frequent letter; fills >= half of the
-             element's positions); elements left with < min_groups groups are dropped.
+             similar (>= 1) to the other partners' most frequent letter; fills >= half of the
+             element's positions); elements left with < min_partners partners are dropped.
              Element pairs: bipartite (co-carried beyond chance, long linker) / alternative.
   controls   n_ctrl shuffled-letter Panel-1 runs (false columns) and one whole Panel-2 run on
              shuffled letters, filter included (false elements).
-  motifs     (2026-10-02) one motif or several: elements are ONE motif when the same partner groups
+  motifs     (2026-10-02) one motif or several: elements are ONE motif when the same partners
              carry both beyond chance, or when they share bait residues with similar preferred amino acids
              there -- never when their carriers overlap less than chance. Motif pairs: same_pocket /
              separate_sites; status "different" only with that positive evidence, else "unresolved".
@@ -66,7 +67,7 @@ import zlib
 from pathlib import Path
 
 import numpy as np
-from Bio.Align import PairwiseAligner, substitution_matrices
+from Bio.Align import substitution_matrices
 from scipy.stats import false_discovery_control, hypergeom
 
 from scrims.structures import aa1
@@ -82,7 +83,7 @@ ENGINES = ("c", "3di_aa")
 # arbitrarily (port check 2026-10-01: weight 1/3 vs 0.333333 changed Panel 1 on 30/31 baits). Engine "c" sums
 # exact values, so this never changes it (checked on all 31 baits).
 TIE_EPS = 1e-9
-ENGINE_DEFAULTS = dict(TAU=0.5, D0=10.0, TOUCH_CB=7.0, ID_GROUP=0.40, N_PERM=1000, MIN_GROUPS=3,
+ENGINE_DEFAULTS = dict(TAU=0.5, D0=10.0, TOUCH_CB=7.0, N_PERM=1000, MIN_PARTNERS=3,
                        MAX_SPAN=10, Q=0.05, ASM_OVERLAP=0.7, ASM_LINK=4, BIP_LINK=5, ORIENT=0.8,
                        ASM_TOL=1, ASM_CONSIST=0.8, EL_CONSIST=0.9, REDUNDANT=0.7, N_CTRL=3,
                        CHUNK=250, W3DI=1 / 3, EL_FILTER=True, SS="dssp")
@@ -242,29 +243,9 @@ class _Engine:
             self.L3, self.I3, self.M3 = _load_3di_matrix()
             self.BM = (BM_AA[:, None, :, None] + params["W3DI"] * self.M3[None, :, None, :]).reshape(400, 400)
 
-    # -- partner groups, letters
+    # -- letters
     def seeded(self, *key):
         return np.random.default_rng(zlib.crc32("|".join(map(str, key)).encode()))
-
-    def partner_groups(self, prs):
-        al = PairwiseAligner(mode="global", substitution_matrix=_B, open_gap_score=-10, extend_gap_score=-0.5)
-        seqs = {p: "".join(self.seq[p][k] for k in sorted(self.seq[p])) for p in prs}
-        km = {p: {s[i:i + 3] for i in range(len(s) - 2)} for p, s in seqs.items()}
-        par = {p: p for p in prs}
-
-        def find(x):
-            while par[x] != x:
-                par[x] = par[par[x]]; x = par[x]
-            return x
-        for a, b in itertools.combinations(prs, 2):
-            if not km[a] or not km[b] or len(km[a] & km[b]) / len(km[a] | km[b]) < 0.05:
-                continue
-            aln = al.align(seqs[a], seqs[b])[0]
-            ident = sum(1 for (s1, e1), (s2, e2) in zip(*aln.aligned)
-                        for x, y in zip(seqs[a][s1:e1], seqs[b][s2:e2]) if x == y)
-            if ident / min(len(seqs[a]), len(seqs[b])) >= self.P["ID_GROUP"]:
-                par[find(a)] = find(b)
-        return {p: find(p) for p in prs}
 
     def letter_array(self, p):
         s = self.seq[p]; arr = np.full(max(s) + 1, -1)
@@ -334,11 +315,11 @@ class _Engine:
             ctrl[p][j] = x
         return perm, ctrl
 
-    def agreement(self, obs, arr, grp):
+    def agreement(self, obs, arr):
         CH = self.P["CHUNK"]
         if arr[obs[0][0]].ndim == 2 and arr[obs[0][0]].shape[0] > CH:      # chunk permutations (memory)
             n = arr[obs[0][0]].shape[0]; ps = {o[0] for o in obs}
-            return np.concatenate([self.agreement(obs, {p: arr[p][s:s + CH] for p in ps}, grp)
+            return np.concatenate([self.agreement(obs, {p: arr[p][s:s + CH] for p in ps})
                                    for s in range(0, n, CH)])
         cols = []
         for p, j, _ in obs:
@@ -347,7 +328,7 @@ class _Engine:
                         (a[:, j] if j < a.shape[1] else np.full(a.shape[0], -1)))
         Lm = np.stack(cols, 1)
         w = np.array([o[2] for o in obs], float)
-        gid = np.array([hash(grp[o[0]]) for o in obs])
+        gid = np.array([hash(o[0]) for o in obs])
         W = np.triu(w[:, None] * w[None, :] * (gid[:, None] != gid[None, :]), 1)
         V = Lm >= 0; Li = np.maximum(Lm, 0)
         M = W[None] * (V[:, :, None] & V[:, None, :])
@@ -355,19 +336,19 @@ class _Engine:
         return (self.BM[Li[:, :, None], Li[:, None, :]] * M).sum((1, 2)) / np.maximum(den, 1e-12)
 
     # -- Panel 1
-    def panel1(self, obs, real, nulls, grp):
+    def panel1(self, obs, real, nulls):
         cols = collections.defaultdict(list)
         for pos, p, j, w in obs:
             cols[pos].append((p, j, w))
         order = sorted(cols, key=lambda c: (c, str(c)))
         out, pv = [], {k: [] for k in nulls}
         for c in order:
-            o = cols[c]; ng = len({grp[p] for p, _, _ in o})
-            row = dict(pos=c, n_groups=ng, obs=o, agree=None, p={}, q={})
-            if ng >= self.P["MIN_GROUPS"]:
-                a = float(self.agreement(o, real, grp)[0]); row["agree"] = a
+            o = cols[c]; ng = len({p for p, _, _ in o})
+            row = dict(pos=c, n_partners=ng, obs=o, agree=None, p={}, q={})
+            if ng >= self.P["MIN_PARTNERS"]:
+                a = float(self.agreement(o, real)[0]); row["agree"] = a
                 for k, (perm, _) in nulls.items():
-                    an = self.agreement(o, perm, grp)
+                    an = self.agreement(o, perm)
                     row["p"][k] = (1 + int((an >= a - TIE_EPS).sum())) / (1 + self.P["N_PERM"]); pv[k].append(row["p"][k])
             out.append(row)
         for k in nulls:
@@ -378,7 +359,7 @@ class _Engine:
                         r["q"][k] = float(next(it))
         return out
 
-    def marks_and_repeats(self, cols, real, grp):
+    def marks_and_repeats(self, cols, real):
         marks, rep = [], collections.Counter()
         for c1, c2 in zip(cols, cols[1:]):
             by1 = collections.defaultdict(set); by2 = collections.defaultdict(set)
@@ -387,9 +368,9 @@ class _Engine:
             for p, j, _ in c2["obs"]:
                 by2[p].add(j)
             both = set(by1) & set(by2)
-            allg = {grp[p] for p in set(by1) | set(by2)}
-            shared = {grp[p] for p in both if by1[p] & by2[p]}
-            consec = {grp[p] for p in both if not (by1[p] & by2[p]) and any(abs(x - y) == 1 for x in by1[p] for y in by2[p])}
+            allg = set(by1) | set(by2)
+            shared = {p for p in both if by1[p] & by2[p]}
+            consec = {p for p in both if not (by1[p] & by2[p]) and any(abs(x - y) == 1 for x in by1[p] for y in by2[p])}
             marks.append(dict(shared=len(shared) / max(1, len(allg)), consecutive=len(consec) / max(1, len(allg))))
 
             def top(c):
@@ -412,7 +393,7 @@ class _Engine:
         return marks, dict(rep)
 
     # -- Panel 2: rules -> parts -> elements
-    def rules(self, obs, lett, perm, grp):
+    def rules(self, obs, lett, perm):
         P = self.P
         by_p = collections.defaultdict(list)
         for pos, p, j, w in obs:
@@ -433,7 +414,7 @@ class _Engine:
                        if a[0] != b[0] and a[1] != b[1] and abs(a[1] - b[1]) <= P["MAX_SPAN"]]
             for a, b in near[p]:
                 add(p, (a, b))
-        freq2 = {k for k, v in cand.items() if len({grp[x[0]] for x in v}) >= P["MIN_GROUPS"]}
+        freq2 = {k for k, v in cand.items() if len({x[0] for x in v}) >= P["MIN_PARTNERS"]}
         for p, prs in near.items():
             good = [(a, b) for a, b in prs if ((a[0], b[0]), (abs(b[1] - a[1]),)) in freq2]
             gset = set(good) | {(b, a) for a, b in good}
@@ -448,11 +429,11 @@ class _Engine:
             best = {}
             for p, js, o in sup:
                 best.setdefault(p, (js, o))
-            if len({grp[p] for p in best}) < P["MIN_GROUPS"]:
+            if len(best) < P["MIN_PARTNERS"]:
                 continue
-            T = float(np.mean([self.agreement([(p, js[i], 1.0) for p, (js, _) in best.items()], lett, grp)[0]
+            T = float(np.mean([self.agreement([(p, js[i], 1.0) for p, (js, _) in best.items()], lett)[0]
                                for i in range(len(key[0]))]))
-            Tn = np.mean([self.agreement([(p, js[i], 1.0) for p, (js, _) in best.items()], perm, grp)
+            Tn = np.mean([self.agreement([(p, js[i], 1.0) for p, (js, _) in best.items()], perm)
                           for i in range(len(key[0]))], 0)
             pval = (1 + int((Tn >= T - TIE_EPS).sum())) / (1 + P["N_PERM"])
             out.append(dict(pos=list(key[0]), spacing=list(key[1]), agree=T, p=pval,
@@ -506,9 +487,9 @@ class _Engine:
                         tot += 1; hit += (m[anchor] + dirs[p] * med[pos]) == j
         return hit / tot if tot else 1.0
 
-    def _compatible(self, A, B, grp):
+    def _compatible(self, A, B):
         P = self.P
-        gA = {grp[p] for p in A["sup"]}; gB = {grp[p] for p in B["sup"]}
+        gA = set(A["sup"]); gB = set(B["sup"])
         if len(gA & gB) < P["ASM_OVERLAP"] * min(len(gA), len(gB)):
             return False
         common = sorted(set(A["sup"]) & set(B["sup"]))
@@ -522,32 +503,32 @@ class _Engine:
         mode = collections.Counter(deltas).most_common(1)[0][0]
         return sum(1 for d_ in deltas if abs(d_ - mode) <= P["ASM_TOL"]) >= P["ASM_CONSIST"] * len(common)
 
-    def elements(self, parts, grp):
+    def elements(self, parts):
         els = []
         for part in sorted(parts, key=lambda r: (r["q"], -len(r["sup"]))):
             placed = False
             for el in els:
-                if any(self._compatible(part, q, grp) for q in el) and \
+                if any(self._compatible(part, q) for q in el) and \
                    self._el_consistency(el + [part]) >= self.P["EL_CONSIST"]:
                     el.append(part); placed = True; break
             if not placed:
                 els.append([part])
         return els
 
-    def nonredundant(self, els, grp):
+    def nonredundant(self, els):
         def key(el):
-            return (min(pt["q"] for pt in el), -len({grp[p] for pt in el for p in pt["sup"]}),
+            return (min(pt["q"] for pt in el), -len({p for pt in el for p in pt["sup"]}),
                     -len({pos for pt in el for pos in pt["pos"]}))
         kept = []
         for el in sorted(els, key=key):
-            pos = {pos for pt in el for pos in pt["pos"]}; gs = {grp[p] for pt in el for p in pt["sup"]}
+            pos = {pos for pt in el for pos in pt["pos"]}; gs = {p for pt in el for p in pt["sup"]}
             if any(len(pos & kp) >= self.P["REDUNDANT"] * len(pos) and len(gs & kg) >= self.P["REDUNDANT"] * len(gs)
                    for _, kp, kg in kept):
                 continue
             kept.append((el, pos, gs))
         return [el for el, _, _ in kept]
 
-    def trim(self, el, grp, lett):
+    def trim(self, el, lett):
         """Element filter: keep only the supporters that carry the element."""
         m = collections.defaultdict(dict)
         for part in el:
@@ -576,13 +557,13 @@ class _Engine:
                 a = letter(p, j)
                 if a < 0:
                     continue
-                cnt = collections.Counter(letter(q, mq[pos]) for q, mq in m.items() if pos in mq and grp[q] != grp[p])
+                cnt = collections.Counter(letter(q, mq[pos]) for q, mq in m.items() if pos in mq and q != p)
                 cnt.pop(-1, None)
                 if cnt:
                     top = max(cnt.items(), key=lambda kv: (kv[1], -kv[0]))[0]
-                    if three:                   # amino acid + w3di x 3Di, each vs the other groups' top
+                    if three:                   # amino acid + w3di x 3Di, each vs the other partners' top
                         c3 = collections.Counter(state(q, mq[pos]) for q, mq in m.items()
-                                                 if pos in mq and grp[q] != grp[p])
+                                                 if pos in mq and q != p)
                         c3.pop(-1, None)
                         t3 = max(c3.items(), key=lambda kv: (kv[1], -kv[0]))[0]
                         ok += BM_AA[a, top] + self.P["W3DI"] * self.M3[state(p, j), t3] >= 1
@@ -590,26 +571,26 @@ class _Engine:
                         ok += BM_AA[a, top] >= 1
             if ok >= 2 and ok >= 0.5 * len(mp):
                 keep.add(p)
-        if len({grp[p] for p in keep}) < self.P["MIN_GROUPS"]:
+        if len(keep) < self.P["MIN_PARTNERS"]:
             return None
         out = [dict(part, sup={p: v for p, v in part["sup"].items() if p in keep}) for part in el]
         return [part for part in out if part["sup"]]
 
-    def describe(self, el, real, grp):
+    def describe(self, el, real):
         sup = collections.defaultdict(dict)
         ori = collections.Counter()
         for part in el:
             for p, (js, o) in part["sup"].items():
                 for pos, j in zip(part["pos"], js):
                     sup[p][pos] = j
-                ori[(grp[p], o)] += 1
+                ori[(p, o)] += 1
         poss = sorted({pos for part in el for pos in part["pos"]}, key=lambda c: (c, str(c)))
         letters = []
         for pos in poss:
             cnt = collections.Counter(self.LET(real[p][m[pos]]) for p, m in sup.items()
                                       if pos in m and m[pos] < len(real[p]) and real[p][m[pos]] >= 0)
             letters.append({a: n for a, n in cnt.most_common(4)})
-        gs = {grp[p] for p in sup}
+        gs = set(sup)
         par = sum(1 for g_ in gs if ori[(g_, 1)] >= ori[(g_, -1)] and ori[(g_, 1)])
         anti = sum(1 for g_ in gs if ori[(g_, -1)] > ori[(g_, 1)])
         call = ("parallel" if par >= self.P["ORIENT"] * len(gs) else
@@ -630,14 +611,14 @@ class _Engine:
             for pos, j in m.items():
                 if pos in med:
                     tot += 1; hit += (m[anchor] + dirs[p] * med[pos]) == j
-        return dict(n_parts=len(el), positions=[str(x) for x in poss], touched=None, n_groups=len(gs),
+        return dict(n_parts=len(el), positions=[str(x) for x in poss], touched=None,
                     letters=letters, orientation=call, parallel=par, antiparallel=anti,
                     q=min(pt["q"] for pt in el), residues={p: sorted(set(m.values())) for p, m in sup.items()},
                     map={p: {str(k): v for k, v in m.items()} for p, m in sup.items()},
                     consistency=hit / tot if tot else None)
 
-    def element_pairs(self, els, descs, grp, groups_present):
-        N = max(1, len(groups_present)); out = []
+    def element_pairs(self, els, descs, partners_present):
+        N = max(1, len(partners_present)); out = []
         for i, j in itertools.combinations(range(len(els)), 2):
             if set(descs[i]["positions"]) & set(descs[j]["positions"]):
                 continue
@@ -645,7 +626,7 @@ class _Engine:
             rB = {(p, r) for p, rs in descs[j]["residues"].items() for r in rs}
             if rA & rB:
                 continue
-            gA = {grp[p] for p in descs[i]["residues"]}; gB = {grp[p] for p in descs[j]["residues"]}
+            gA = set(descs[i]["residues"]); gB = set(descs[j]["residues"])
             k = len(gA & gB)
             pe = float(hypergeom.sf(k - 1, N, len(gA), len(gB))); pd_ = float(hypergeom.cdf(k, N, len(gA), len(gB)))
             lk = []
@@ -653,7 +634,7 @@ class _Engine:
                 a, b = descs[i]["residues"][p], descs[j]["residues"][p]
                 lk.append(("A>B", min(b) - max(a) - 1) if max(a) < min(b) else
                           ("B>A", min(a) - max(b) - 1) if max(b) < min(a) else ("inter", 0))
-            out.append(dict(a=i, b=j, k=k, nA=len(gA), nB=len(gB), p_enr=pe, p_dep=pd_, linkers=lk))
+            out.append(dict(a=i, b=j, n_shared_partners=k, nA=len(gA), nB=len(gB), p_enr=pe, p_dep=pd_, linkers=lk))
         if out:
             for key, qk in (("p_enr", "q_enr"), ("p_dep", "q_dep")):
                 for r, q in zip(out, false_discovery_control([r[key] for r in out], method="bh")):
@@ -666,12 +647,12 @@ class _Engine:
         alt = [r for r in out if r["q_dep"] < self.P["Q"]]
         return len(out), bip, alt
 
-    def motif_groups(self, descs, grp, groups_present, bip):
+    def motif_groups(self, descs, partners_present, bip):
         """One motif or several (2026-10-02, user; revised the same day after 92b_ showed the first version split one
-        known motif into up to 4 "motifs": a 3-group element can never reach significance, and "not shown to be the
+        known motif into up to 4 "motifs": a 3-partner element can never reach significance, and "not shown to be the
         same" was being read as "different").
         Two elements are LINKED (same motif) when either
-          carriers  the same partner groups carry both more often than chance (hypergeometric over the groups placed
+          carriers  the same partners carry both more often than chance (hypergeometric over the partners placed
                     on the interface, BH q < Q), or
           letters   they share bait residues and, at >= half of the shared residues (>= 1), their most frequent
                     partner amino acids are similar (BLOSUM62 >= 1 -- the element filter's rule),
@@ -680,13 +661,13 @@ class _Engine:
           relation  same_pocket (shared bait residues) | separate_sites
           status    "different" only with positive evidence (carrier depletion q < Q, i.e. `exclusive`), otherwise
                     "unresolved" -- too few carriers to tell. No new threshold: Q and the filter's BLOSUM62 >= 1."""
-        n, N, Q = len(descs), max(1, len(groups_present)), self.P["Q"]
-        G = [{grp[p] for p in d["residues"]} for d in descs]
+        n, N, Q = len(descs), max(1, len(partners_present)), self.P["Q"]
+        G = [set(d["residues"]) for d in descs]
 
         def test(rows, B):
             for i, j in itertools.combinations(range(len(B)), 2):
                 k = len(B[i] & B[j])
-                rows.append(dict(a=i, b=j, k=k, p_enr=float(hypergeom.sf(k - 1, N, len(B[i]), len(B[j]))),
+                rows.append(dict(a=i, b=j, n_shared_partners=k, p_enr=float(hypergeom.sf(k - 1, N, len(B[i]), len(B[j]))),
                                  p_dep=float(hypergeom.cdf(k, N, len(B[i]), len(B[j])))))
             for key, qk in (("p_enr", "q_enr"), ("p_dep", "q_dep")):
                 if rows:
@@ -730,9 +711,9 @@ class _Engine:
             links = sorted({r["link"] for r in epairs if r["link"] and r["a"] in idx and r["b"] in idx})
             motifs.append(dict(id=f"M{len(motifs) + 1}", elements=idx,
                                positions=sorted({x for i in idx for x in descs[i]["positions"]}, key=lambda c: (int(c), c)),
-                               n_groups=len({grp[p] for p in carriers}), carriers=carriers, linked_by=links,
+                               carriers=carriers, linked_by=links,
                                bipartite=any((a, b) in bset for a in idx for b in idx)))
-        rel = test([], [{grp[p] for p in m["carriers"]} for m in motifs])
+        rel = test([], [set(m["carriers"]) for m in motifs])
         for r in rel:
             shared = sorted(set(motifs[r["a"]]["positions"]) & set(motifs[r["b"]]["positions"]), key=lambda c: (int(c), c))
             r.update(a=motifs[r["a"]]["id"], b=motifs[r["b"]]["id"], shared_positions=shared,
@@ -741,34 +722,34 @@ class _Engine:
         return motifs, rel, epairs
 
     # -- one interface
-    def run_iface(self, iface, real, grp):
+    def run_iface(self, iface, real):
         P = self.P
         obs = self.obs_c(iface)
         if not obs:
             return None
         rng = self.seeded(self.seed_key, iface["id"], "C")
         nulls = {"shuffle": self.make_null(obs, real, rng)}
-        cols = self.panel1(obs, real, nulls, grp)
-        marks, rep = self.marks_and_repeats(cols, real, grp)
+        cols = self.panel1(obs, real, nulls)
+        marks, rep = self.marks_and_repeats(cols, real)
         ctrl_p1 = []
         for k_ in range(P["N_CTRL"]):
             _, ctrl_letters = self.make_null(obs, real, self.seeded(self.seed_key, iface["id"], "C", "ctrl", k_))
             cfull = {p: ctrl_letters.get(p, real[p]) for p in real}
-            ccols = self.panel1(obs, cfull, {"shuffle": nulls["shuffle"]}, grp)
+            ccols = self.panel1(obs, cfull, {"shuffle": nulls["shuffle"]})
             ctrl_p1.append(sum(1 for c in ccols if c["q"].get("shuffle") is not None and c["q"]["shuffle"] < 0.05))
-        ncand, sig = self.rules(obs, real, nulls["shuffle"][0], grp)
-        prt = self.parts_of(sig); els = self.nonredundant(self.elements(prt, grp), grp)
+        ncand, sig = self.rules(obs, real, nulls["shuffle"][0])
+        prt = self.parts_of(sig); els = self.nonredundant(self.elements(prt))
         if P["EL_FILTER"]:
-            els = [x for x in (self.trim(e, grp, real) for e in els) if x]
-        descs = [self.describe(e, real, grp) for e in els]
-        gp = {grp[p] for _, p, _, _ in obs}
-        npairs, bip, alt = self.element_pairs(els, descs, grp, gp)
-        motifs, mrel, epairs = self.motif_groups(descs, grp, gp, bip)
+            els = [x for x in (self.trim(e, real) for e in els) if x]
+        descs = [self.describe(e, real) for e in els]
+        gp = {p for _, p, _, _ in obs}
+        npairs, bip, alt = self.element_pairs(els, descs, gp)
+        motifs, mrel, epairs = self.motif_groups(descs, gp, bip)
         clett = nulls["shuffle"][1] | {p: real[p] for p in real if p not in nulls["shuffle"][1]}
-        _, csig = self.rules(obs, clett, nulls["shuffle"][0], grp)
-        c_el = self.nonredundant(self.elements(self.parts_of(csig), grp), grp)
+        _, csig = self.rules(obs, clett, nulls["shuffle"][0])
+        c_el = self.nonredundant(self.elements(self.parts_of(csig)))
         if P["EL_FILTER"]:
-            c_el = [x for x in (self.trim(e, grp, clett) for e in c_el) if x]
+            c_el = [x for x in (self.trim(e, clett) for e in c_el) if x]
         panel1_out = []
         for c in cols:
             w = collections.Counter()
@@ -776,21 +757,7 @@ class _Engine:
                 if j < len(real[p]) and real[p][j] >= 0:
                     w[self.LET(real[p][j])] += ww
             tot = sum(w.values())
-            # 2026-10-07 (viz_int run_iface, for the group-weighted classic logo): each partner group
-            # (>= ID_GROUP identity) weighs 1 in total, split over its members' residues here in
-            # proportion to their votes -- paralogs count once.
-            byg = collections.defaultdict(list)
-            for p, j, ww in c["obs"]:
-                if j < len(real[p]) and real[p][j] >= 0:
-                    byg[grp[p]].append((self.LET(real[p][j]), ww))
-            wg = collections.Counter()
-            for items in byg.values():
-                gt = sum(x for _, x in items)
-                for a_, x in items:
-                    wg[a_] += x / gt if gt else 0.0
-            gtot = sum(wg.values())
-            panel1_out.append(dict(pos=str(c["pos"]), touched=None, n_groups=c["n_groups"], agree=c["agree"],
-                                   letters_grouped={a_: round(v / gtot, 3) for a_, v in wg.items()} if gtot else {},
+            panel1_out.append(dict(pos=str(c["pos"]), touched=None, n_partners=c["n_partners"], agree=c["agree"],
                                    q=c["q"], letters={a: round(v / tot, 3) for a, v in w.items()} if tot else {}))
         return dict(panel1=panel1_out, marks=marks, repeats=rep,
                     panel2={"shuffle": dict(candidates=ncand, rules=len(sig), parts=len(prt), elements=descs,
@@ -802,9 +769,8 @@ class _Engine:
 
     def run(self):
         all_p = sorted({p for i in self.ifaces for p in i["partners"]})
-        grp = self.partner_groups(all_p)
         real = {p: self.letter_array(p) for p in all_p}
-        return grp, {i["id"]: self.run_iface(i, real, grp) for i in self.ifaces}
+        return {i["id"]: self.run_iface(i, real) for i in self.ifaces}
 
 
 def _plain(o):
@@ -835,7 +801,7 @@ def run_motif_engine(engine, seed_key, ifaces, pairs, int_seq, cif_of, bait, bai
     cif_of    {prediction: plain-text model CIF path} (for DSSP and Foldseek)
     params    ENGINE_DEFAULTS overrides; SS = "dssp" (default) or "none" (see the module docstring)
     bait_cb / part_cb  {prediction: {residue: Cb xyz}} (load_binder_structures(..., with_cb=True))
-    Returns {'engine', 'params', 'groups': {prediction: group id}, 'ifaces': {id: result | None}}.
+    Returns {'engine', 'params', 'ifaces': {id: result | None}}.
     """
     P = {**ENGINE_DEFAULTS, **(params or {})}
     if P["SS"] not in ("dssp", "none"):
@@ -851,5 +817,5 @@ def run_motif_engine(engine, seed_key, ifaces, pairs, int_seq, cif_of, bait, bai
     t3 = partner_3di(cif_of, bait, used, foldseek_bin) if engine == "3di_aa" else None
     pr = {p: tuple(np.asarray(x) for x in pairs[p]) for p in used}
     eng = _Engine(engine, seed_key, ifaces, pr, seq, ss, bait_cb, part_cb, t3, P)
-    grp, res = eng.run()
-    return _plain(dict(engine=engine, params=P, groups=grp, ifaces=res))
+    res = eng.run()
+    return _plain(dict(engine=engine, params=P, ifaces=res))

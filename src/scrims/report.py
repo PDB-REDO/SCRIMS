@@ -16,9 +16,9 @@ binders. Selecting an interface, motif, carrier or partner lights it across the 
 
 Motif view (website round 3, 2026-10-07; src/components/MotifEngineView.tsx,
 src/lib/logo.ts): both logos have two views -- "Classic logo (bits)", WebLogo
-information content with the exact small-sample correction, group-weighted (related
-partners count once), y axis scaled to the logo's tallest column; and "Evidence view"
-(bait side: height ~ sqrt(groups); partner side: carriers with a residue / all
+information content with the exact small-sample correction, every partner counting once
+(no partner grouping since 2026-12-02), y axis scaled to the logo's tallest column; and "Evidence view"
+(bait side: height ~ sqrt(partners); partner side: carriers with a residue / all
 carriers; letters = shares). Defaults: bait side evidence, partner side classic.
 Letters are stacked contiguously from the baseline, largest on top, each fitted to its
 slot from its measured ink box; shares too small to draw form one grey band on top.
@@ -231,7 +231,10 @@ function infoContent(freqs, n) {
   let H = 0; for (const f0 of freqs) { const f = f0 / tot; if (f > 0) H -= f * Math.log2(f); }
   return Math.max(0, LOG2_20 - (H + smallSampleCorrection(n)));
 }
-// every group weighs 1 in total, split over its members present; items: [letter, group id]
+// the motif's kind (2026-12-02, scrims.disorder)
+const KIND_TEXT = { 'linear': 'Linear motif', 'mixed': 'Mixed', 'domain-like': 'Domain-like', 'too few partners with data': 'too few partners with monomer data', 'no data': 'no monomer data', 'not computed': 'linear / domain-like not computed' };
+const KIND_TIP = 'From each partner\'s own monomer model (e.g. AlphaFold DB) with DSSP: a partner is disordered when at least half of its motif stretch is exposed (25-residue mean relative solvent accessibility > 0.581, the AlphaFold-disorder rule). Linear motif = at least half of the partners disordered; Mixed = some; Domain-like = none.';
+// every key weighs 1 in total, split over its items present; items: [letter, key] (key = partner id)
 function groupWeighted(items) {
   const members = new Map(); for (const [, g] of items) members.set(g, (members.get(g) || 0) + 1);
   const n = members.size, w = new Map();
@@ -348,7 +351,7 @@ function side() {
       const f = D.interfaces[S.iface];
       box.append(el('p', {}, el('b', {}, f.id), ` · bait ${compact(f.residues)} · ${f.significant ? 'significant' : 'not significant'}`));
       if (S.motif) { const m = f.motif.motifs.find(x => x.id === S.motif);
-        box.append(el('p', {}, el('b', {}, `${f.id} ${motifLabel(m.id)}`), ` · bait ${compact(m.positions)} · ${m.n_groups} groups · ${m.carriers.length} carriers`)); }
+        box.append(el('p', {}, el('b', {}, `${f.id} ${motifLabel(m.id)}`), ` · bait ${compact(m.positions)} · ${m.carriers.length} partners`)); }
       box.append(el('p', {}, 'ChimeraX: ', el('code', {}, `view ${S.motif ? f.id + '_' + S.motif : f.id}`)));
     }
     if (S.partner) {
@@ -444,15 +447,13 @@ function heatmap() {
 function pageKey() {
   const aa = el('div', { class: 'key' },
     ...AAG.map(([n, l, c]) => el('span', {}, el('span', { class: 'aak', style: { background: c } }, l), ' ', n)));
-  const grouped = D.interfaces.every(f => !f.motif || f.motif.panel1.every(c => c.letters_grouped !== undefined));
   // 2026-10-10: marks only (explanations in "How to read this report"); no engine parameters
   const marks = el('div', { class: 'key' },
     el('span', {}, el('span', { class: 'kSig' }, '✱'), ' significant'),
     el('span', {}, el('span', { class: 'kUnt' }), ' untested'),
     el('span', {}, el('span', { class: 'kOther' }), ' letters too small to draw'),
     el('span', {}, el('span', { class: 'kLane' }), ' motif lane'),
-    el('span', {}, el('b', {}, '←'), ' read the other way'),
-    grouped ? null : el('span', { class: 'kFlag' }, 'older data: bait-side classic logo uses plain shares'));
+    el('span', {}, el('b', {}, '←'), ' read the other way'));
   const tiers = el('div', { class: 'key' }, el('span', {}, 'partner PAE'),
     ...['H', 'M', 'L'].map(t => el('span', {}, el('span', { class: `tier tier${t}` }, t), ' ', tierShort[t])),
     el('span', {}, el('span', { class: 'range tierM' }, el('span', { class: 'mres' }, 'LL'), 'ML'), ' underlined = motif'));
@@ -483,7 +484,7 @@ function viewToggle(classic, key, what) {
     on: { click: () => { if (VIEW[key] !== c) setView({ [key]: c }); } } }, t);
   return el('div', { class: 'vt', role: 'group', 'aria-label': `${what}: logo view` }, b(true, 'Classic logo (bits)'), b(false, 'Evidence view'));
 }
-const classicEmptyNote = () => el('div', { class: 'classicNote', 'data-classic-empty': 1 }, 'Classic logo empty: each column comes from a single partner group — see the Evidence view.');
+const classicEmptyNote = () => el('div', { class: 'classicNote', 'data-classic-empty': 1 }, 'Classic logo empty: each column comes from a single partner — see the Evidence view.');
 const axisNote = (maxIc, axisMax) => el('div', { class: 'axisNote', 'data-axis-max': axisMax, title: `tallest column ${maxIc.toFixed(2)} bits; axis 0–${axisMax.toFixed(1)} bits` });
 function bitsTicks(top, h, max) {
   const step = max <= 2.5 ? 0.5 : 1, out = [];
@@ -505,32 +506,32 @@ const activeMotif = fi => { const e = D.interfaces[fi].motif; return S.iface ===
 function baitCols(fi, active) {
   const e = D.interfaces[fi].motif;
   const norm = o => { const t = Object.values(o).reduce((a, b) => a + b, 0) || 1; return Object.entries(o).map(([l, v]) => [l, v / t]).sort((a, b) => b[1] - a[1]); };
-  if (!active) return e.panel1.map(c => ({ pos: c.pos, nGroups: c.n_groups, q: c.q, agree: c.agree, shares: norm(c.letters),
-    freq: norm(c.letters_grouped !== undefined ? c.letters_grouped : c.letters), n: c.n_groups }));
+  if (!active) return e.panel1.map(c => ({ pos: c.pos, nPartners: c.n_partners, q: c.q, agree: c.agree, shares: norm(c.letters),
+    freq: norm(c.letters), n: c.n_partners }));
   const al = e.alignments[active.id], seqs = seqOf(fi), p1 = new Map(e.panel1.map(c => [c.pos, c]));
   return [...active.positions].sort((a, b) => a - b).map(pos => {
     const items = [];
-    al.carriers.forEach(c => { const r = c.map[pos]; if (r !== undefined) { const s = seqs.get(c.id); items.push([(s && s.get(r)) || '?', c.group]); } });
+    al.carriers.forEach(c => { const r = c.map[pos]; if (r !== undefined) { const s = seqs.get(c.id); items.push([(s && s.get(r)) || '?', c.id]); } });
     const counts = new Map(); items.forEach(([l]) => counts.set(l, (counts.get(l) || 0) + 1));
     const gw = groupWeighted(items), pc = p1.get(pos);
-    return { pos, nGroups: gw.n, q: pc ? pc.q : null, agree: pc ? pc.agree : null,
+    return { pos, nPartners: gw.n, q: pc ? pc.q : null, agree: pc ? pc.agree : null,
       shares: [...counts].map(([l, k]) => [l, k / Math.max(1, items.length)]).sort((a, b) => b[1] - a[1]), freq: gw.freq, n: gw.n };
   });
 }
 function baitSide(fi) {
   const f = D.interfaces[fi], e = f.motif, classic = VIEW.baitClassic, active = activeMotif(fi), cols = baitCols(fi, active);
   const xs = []; let x = 0; cols.forEach((c, i) => { if (i > 0 && c.pos - cols[i - 1].pos > 1) x += JUMP_W; xs.push(x); x += COL_W; });
-  const maxG = Math.max(1, ...cols.map(c => c.nGroups)), width = (xs.length ? xs[xs.length - 1] + COL_W : COL_W) + 2;
+  const maxG = Math.max(1, ...cols.map(c => c.nPartners)), width = (xs.length ? xs[xs.length - 1] + COL_W : COL_W) + 2;
   const yLogo = ROW_GROUPS + ROW_SIG, yBait = yLogo + LOGO_H, yNum = yBait + ROW_BAIT, yLanes = yNum + ROW_NUM + 4;
   const height = yLanes + e.motifs.length * (LANE_H + LANE_GAP);
   const ics = cols.map(c => infoContent(c.freq.map(([, v]) => v), c.n)), axisMax = bitsAxisMax(ics);
   const classicEmpty = classic && cols.length > 0 && cols.every(c => c.n <= 1);
   const toggle = m => setSel(active && active.id === m.id ? { iface: fi, motif: null, carrier: null } : { iface: fi, motif: m.id, carrier: null });
   const gut = el('div', { class: 'gut', style: { height: height + 'px' } },
-    gl(0, ROW_GROUPS, 'groups', 'independent partner groups touching the residue (related partners count once)'),
+    gl(0, ROW_GROUPS, 'partners', 'partners touching the residue (each counts once)'),
     gl(ROW_GROUPS, ROW_SIG, `✱ q < ${Q_SIG}`, 'significant against letter shuffles (BH q, all partners)'),
     ...(classic ? [el('div', { class: 'glAxis', style: { top: yLogo + 'px', height: LOGO_H + 'px', lineHeight: LOGO_H + 'px' } }, 'bits'), ...bitsTicks(yLogo, LOGO_H, axisMax)]
-      : [gl(yLogo, LOGO_H, 'partner residues', 'column height ∝ √ groups (busiest column = full); letters = shares of the partner residues there')]),
+      : [gl(yLogo, LOGO_H, 'partner residues', 'column height ∝ √ partners (busiest column = full); letters = shares of the partner residues there')]),
     gl(yBait, ROW_BAIT, 'bait residue'), gl(yNum, ROW_NUM, 'position'));
   const svg = sv('svg', { width, height, 'data-bait-mode': classic ? 'classic' : 'evidence', role: 'img',
     'aria-label': `Bait-side ${classic ? 'classic logo' : 'evidence view'}${active ? ` of ${motifLabel(active.id)}` : ''}: ${cols.length} bait residues` });
@@ -538,17 +539,17 @@ function baitSide(fi) {
     sv('line', { x1: 0, y1: 0, x2: 0, y2: 5, stroke: '#d6d9de', 'stroke-width': 2 }))));
   if (classic) svg.append(sv('line', { x1: 0, x2: width, y1: yLogo + LOGO_H, y2: yLogo + LOGO_H, stroke: '#d0d3d9', 'stroke-width': 1 }));
   cols.forEach((c, i) => {
-    const X = xs[i], untested = c.q === null, sig = !untested && c.q < Q_SIG, hEvid = LOGO_H * Math.sqrt(c.nGroups / maxG);
+    const X = xs[i], untested = c.q === null, sig = !untested && c.q < Q_SIG, hEvid = LOGO_H * Math.sqrt(c.nPartners / maxG);
     const ic = ics[i], colH = classic ? (ic / axisMax) * LOGO_H : hEvid, src = classic ? c.freq : c.shares;
     const bait = SEQ[c.pos - 1] || '?';
     const g = sv('g', { 'data-col': c.pos, 'data-ic': ic.toFixed(3), 'data-colh': colH.toFixed(2) },
-      sv('title', {}, `bait ${bait}${c.pos} · ${c.nGroups} group${c.nGroups === 1 ? '' : 's'}${active ? ` among ${active.id}'s carriers` : ''} · ` +
-        (untested ? 'untested (< 3 partner groups)' : `q ${fmtQ(c.q)}${sig ? ' (significant)' : ''}`) + (c.agree !== null ? ` · agreement ${c.agree.toFixed(2)}` : '') +
-        (classic ? ` · ${ic.toFixed(2)} bits` : '') + `\n${classic ? 'group-weighted frequencies' : 'partner residues'}: ${src.map(([l, v]) => `${l} ${Math.round(v * 100)}%`).join(', ')}`));
+      sv('title', {}, `bait ${bait}${c.pos} · ${c.nPartners} partner${c.nPartners === 1 ? '' : 's'}${active ? ` among ${active.id}'s carriers` : ''} · ` +
+        (untested ? 'untested (< 3 partners)' : `q ${fmtQ(c.q)}${sig ? ' (significant)' : ''}`) + (c.agree !== null ? ` · agreement ${c.agree.toFixed(2)}` : '') +
+        (classic ? ` · ${ic.toFixed(2)} bits` : '') + `\n${classic ? 'per-partner frequencies' : 'partner residues'}: ${src.map(([l, v]) => `${l} ${Math.round(v * 100)}%`).join(', ')}`));
     if (sig) g.append(sv('rect', { x: X, y: yLogo - 1, width: COL_W, height: LOGO_H + 2, fill: '#e6ebf2', rx: 2 }));
     if (untested) g.append(sv('rect', { x: X, y: yLogo, width: COL_W, height: LOGO_H, fill: `url(#hatch${fi})` }));
     if (sig) g.append(sv('rect', { x: X + 1, y: yLogo + LOGO_H, width: COL_W - 2, height: 2, fill: '#191c20' }));
-    g.append(sv('text', { x: X + COL_W / 2, y: ROW_GROUPS - 3, 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 600, fill: untested ? '#a3a9b1' : '#4a5058' }, c.nGroups));
+    g.append(sv('text', { x: X + COL_W / 2, y: ROW_GROUPS - 3, 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 600, fill: untested ? '#a3a9b1' : '#4a5058' }, c.nPartners));
     if (sig) g.append(sv('text', { x: X + COL_W / 2, y: ROW_GROUPS + ROW_SIG - 2, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: '#191c20' }, '✱'));
     g.append(...stack(src.map(([l, v]) => [l, v * colH]), X, yLogo + LOGO_H, COL_W, untested));
     // the bait's own residue, Jalview-style: Zappo box, black letter
@@ -595,33 +596,36 @@ function motifPanel(fi, m) {
   let al = alBase;
   const det = el('details', { class: 'motif', 'data-motif': m.id });
   const n1 = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
-  det.append(el('summary', {}, el('b', {}, motifLabel(m.id)), el('span', { class: 'mmeta' }, `${m.positions.length} bait res · ${n1(m.n_groups, 'group')} · ${n1(m.carriers.length, 'carrier')}`), info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C. "antiparallel" = its partners run against the bait; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. The bits here rate the motif: the information of its 5 most conserved positions, related partners counted once; “top N%” = its rank among 51 reference motifs (31 proteins); q = its significance against letter shuffles.'),
+  det.append(el('summary', {}, el('b', {}, motifLabel(m.id)), el('span', { class: 'mmeta' }, `${m.positions.length} bait res · ${n1(m.carriers.length, 'partner')}`),
+    m.paralogs ? el('span', { class: 'mmeta', 'data-paralogs': m.paralogs.n_partners_with_paralog, title: 'related partners (≥ 40 % identity over the shorter chain, every pair within a family): information only — every partner counts once' },
+      `· ${n1(m.paralogs.n_families, 'family').replace('familys', 'families')} · ${m.paralogs.n_partners_with_paralog} with a paralog here (largest family: ${m.paralogs.largest_family})`) : null,
+    m.kind ? el('span', { class: 'badge', 'data-kind': m.kind.label, title: KIND_TIP }, KIND_TEXT[m.kind.label] + (['linear', 'mixed', 'domain-like'].includes(m.kind.label) ? ` · ${m.kind.n_partners_disordered} of ${m.kind.n_partners_with_data} partners disordered` : '')) : null, info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C. "antiparallel" = its partners run against the bait; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. The bits here rate the motif: the information of its 5 most conserved positions, every partner counted once; “top N%” = its rank among 51 reference motifs (31 proteins); q = its significance against letter shuffles.'),
     alBase.quality !== undefined ? el('span', { class: 'mmeta', 'data-quality': alBase.quality, 'data-quality-top': alBase.quality_top,
-      title: `motif quality: information of its 5 most conserved positions, related partners counted once${alBase.quality_top !== undefined ? `; top ${alBase.quality_top}% of the 51 reference motifs (31 proteins; median 4.3 bits)` : ''}` },
+      title: `motif quality: information of its 5 most conserved positions, every partner counted once${alBase.quality_top !== undefined ? `; top ${alBase.quality_top}% of the 51 reference motifs (31 proteins; median 4.3 bits)` : ''}` },
       `· ${alBase.quality.toFixed(1)} bits${alBase.quality_top !== undefined ? ` · top ${alBase.quality_top}%` : ''}`) : null,
     motifQ(e, m) !== null ? el('span', { class: 'mmeta', 'data-motif-q': motifQ(e, m), title: "the motif's significance: its strongest element against letter shuffles (Benjamini–Hochberg q)" }, `· q ${motifQ(e, m).toPrecision(1)}`) : null,
     alBase.flipped ? el('span', { class: 'badge', 'data-flipped': 1, title: 'its partners run against the bait (C→N along it); shown N→C' }, 'antiparallel') : null,
     m.bipartite ? el('span', { class: 'badge', title: 'two elements of this motif are carried together at a linker distance (bipartite)' }, 'bipartite') : null,
-    ...m.linked_by.map(l => el('span', { class: 'badge', title: l === 'carriers' ? 'elements joined because the same partner groups carry them beyond chance'
+    ...m.linked_by.map(l => el('span', { class: 'badge', title: l === 'carriers' ? 'elements joined because the same partners carry them beyond chance'
       : 'elements joined because they share bait residues with similar preferred amino acids (BLOSUM62 ≥ 1)' }, `linked by ${l}`)), cxBtn(`view ${f.id}_${m.id}; select ${f.id}_${m.id}`)));
   const body = el('div', { class: 'mbody' }); det.append(body);
   const st = { table: false, lastCarrier: null, sub: null };
-  // paralog groups numbered in order of first appearance; carriers ordered so a group sits together
-  const groupNo = new Map(), groupSize = new Map();
-  al.carriers.forEach(c => { if (!groupNo.has(c.group)) groupNo.set(c.group, groupNo.size + 1); groupSize.set(c.group, (groupSize.get(c.group) || 0) + 1); });
+  // paralog families (m.paralogs, 2026-12-02; information only): carriers ordered so a family sits together
+  const famOf = (m.paralogs || {}).family_of || {}, fam = c => famOf[c.id] || c.id;
+  const famNo = new Map(), famSize = new Map();
+  al.carriers.forEach(c => { const f0 = fam(c); if (!famNo.has(f0)) famNo.set(f0, famNo.size + 1); famSize.set(f0, (famSize.get(f0) || 0) + 1); });
   const subs = alBase.subgroups || [];
-  // per offset, over the shown carriers (a binding sub-group or all): evidence counts, independent groups, and the
-  // classic frequencies -- in the classic view EVERY CARRIER COUNTS (viz_int 2026-10-08: paralogs counted once hid
-  // VAPA FFAT's second F; the evidence view and each column's tooltip keep the independent-group count)
-  const colsFor = shown => al.columns.map(c => { if (c.kind === 'gap') return null; const byCar = [], byGrp = [], cnt = new Map();
-    shown.forEach(car => { const l = (car.cells || {})[c.offset]; if (!l) return; byCar.push([l, car.id]); byGrp.push([l, car.group]); cnt.set(l, (cnt.get(l) || 0) + 1); });
+  // per offset, over the shown carriers (a binding sub-group or all): evidence counts and the classic frequencies --
+  // every carrier counts once (viz_int 2026-10-08 for the logo; no partner grouping at all since 2026-12-02)
+  const colsFor = shown => al.columns.map(c => { if (c.kind === 'gap') return null; const byCar = [], cnt = new Map();
+    shown.forEach(car => { const l = (car.cells || {})[c.offset]; if (!l) return; byCar.push([l, car.id]); cnt.set(l, (cnt.get(l) || 0) + 1); });
     const gw = groupWeighted(byCar);
-    return { gw, nGroups: groupWeighted(byGrp).n, k: byCar.length, counts: [...cnt].sort((a, b) => b[1] - a[1]), ic: infoContent(gw.freq.map(([, v]) => v), gw.n) }; });
+    return { gw, k: byCar.length, counts: [...cnt].sort((a, b) => b[1] - a[1]), ic: infoContent(gw.freq.map(([, v]) => v), gw.n) }; });
   const carrierOn = id => S.iface === fi && S.motif === m.id && S.carrier === id;
   const pick = id => setSel(carrierOn(id) ? { carrier: null, partner: null } : { iface: fi, motif: m.id, carrier: id, partner: id });
   const fill = () => {
     al = st.sub !== null && (alBase.subgroup_flip || [])[st.sub] ? mirrorAl(alBase) : alBase;
-    const allRows = [...al.carriers].sort((a, b) => groupNo.get(a.group) - groupNo.get(b.group));
+    const allRows = [...al.carriers].sort((a, b) => famNo.get(fam(a)) - famNo.get(fam(b)));
     const xs = []; let acc = 0; al.columns.forEach(c => { xs.push(acc); acc += c.kind === 'gap' ? GAP_W : PCOL_W; });
     const width = acc + 2;
     const subSet = st.sub !== null && subs[st.sub] ? new Set(subs[st.sub]) : null;
@@ -663,7 +667,7 @@ function motifPanel(fi, m) {
       const d = colData[i], colH = classic ? (d.ic / pAxisMax) * PLOGO_H : (d.k / Math.max(1, nShown)) * PLOGO_H;
       const letters = classic ? d.gw.freq.map(([l, v]) => [l, v * colH]) : d.counts.map(([l, n]) => [l, (n / Math.max(1, nShown)) * PLOGO_H]);
       const g = sv('g', { 'data-pcol': c.offset, 'data-ic': d.ic.toFixed(3), 'data-colh': colH.toFixed(2) },
-        sv('title', {}, `offset ${c.offset > 0 ? '+' : ''}${c.offset} · ${d.k}/${nShown} carriers · ${n1(d.nGroups, 'group')}` + (classic ? ` · ${d.ic.toFixed(2)} bits` : '') +
+        sv('title', {}, `offset ${c.offset > 0 ? '+' : ''}${c.offset} · ${d.k}/${nShown} carriers` + (classic ? ` · ${d.ic.toFixed(2)} bits` : '') +
           (d.counts.length ? `\n${d.counts.map(([l, n]) => `${l} ${n}`).join(', ')}` : '')));
       g.append(sv('text', { x: x + PCOL_W / 2, y: 9, 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 600, fill: d.k ? '#4a5058' : '#c3c7cd' }, d.k || '·'));
       g.append(...stack(letters, x, yLogo + PLOGO_H, PCOL_W, false));
@@ -672,7 +676,7 @@ function motifPanel(fi, m) {
     // known ELM class the partners match beyond chance, centred just above the logo (website-identical; 2026-10-12)
     const cands = m.candidates || [], elmHits = (cands[0] && cands[0].matches) || {};
     if (cands.length) {
-      const c0 = cands[0], why = c => `${c.tier}: ${c.name.trim()} (${c.elm}) — ${c.groups_matched} of ${c.groups} partner groups match its ELM pattern, ≈${c.expected} expected by chance (p ${c.p.toPrecision(2)}); ` +
+      const c0 = cands[0], why = c => `${c.tier}: ${c.name.trim()} (${c.elm}) — ${c.n_partners_matched} of ${m.carriers.length} partners match its ELM pattern, ≈${c.expected} expected by chance (p ${c.p.toPrecision(2)}); ` +
         (c.domain === 'supported' ? 'the bait has the domain ELM lists for this class'
           : c.domain === 'not found' ? 'the bait LACKS the domain ELM lists for this class — treat with caution'
           : 'no domain annotation to compare (--bait-domains)');
@@ -688,8 +692,8 @@ function motifPanel(fi, m) {
         c0.regex ? el('span', { class: 'kmRegex', 'data-elm-regex': 1, title: `ELM pattern of ${c0.elm}; ${nHit} of ${al.carriers.length} carriers match it (shaded in the carrier table)` },
           el('code', {}, c0.regex), ' ', el('span', { class: 'kmCount' }, `${nHit}/${al.carriers.length} carriers`)) : null,
         cands.length > 1 && cands[1].name.trim() !== c0.name.trim()
-          ? extA(elmHref(cands[1].elm), `also ${cands[1].name.trim()}`, { class: 'kmAlso', title: `${cands[1].tier}: ${cands[1].name.trim()} (${cands[1].elm}) — ${cands[1].groups_matched} of ${cands[1].groups} groups${cands[1].regex ? `; pattern ${cands[1].regex}` : ''}` }) : null,
-        info('Known motif: an ELM class whose pattern the partners here match more often than shuffled versions of the same residues (likely = 5 or more independent groups and p ≤ 1e-6; possible = fewer). ⚠ = the bait lacks the domain ELM lists for it.')));
+          ? extA(elmHref(cands[1].elm), `also ${cands[1].name.trim()}`, { class: 'kmAlso', title: `${cands[1].tier}: ${cands[1].name.trim()} (${cands[1].elm}) — ${cands[1].n_partners_matched} of ${m.carriers.length} partners${cands[1].regex ? `; pattern ${cands[1].regex}` : ''}` }) : null,
+        info('Known motif: an ELM class whose pattern the partners here match more often than shuffled versions of the same residues (likely = 5 or more partners and p ≤ 1e-6; possible = fewer). ⚠ = the bait lacks the domain ELM lists for it.')));
     }
     const tab = el('div', { class: 'ptab' }, el('div', { class: 'prow' }, left, svg));
     // consensus centred just below the logo (2026-10-10, user); best example removed (user)
@@ -706,7 +710,7 @@ function motifPanel(fi, m) {
         const hit = elmHits[car.id], inHit = r => !!hit && r >= hit[0] && r <= hit[1];
         for (let r = hit ? Math.min(lo, hit[0]) : lo; r <= (hit ? Math.max(hi, hit[1]) : hi); r++) { const l = sq && sq.get(r), x = inHit(r) ? ' segElm' : '';
           seg.push(l === undefined ? el('span', { class: 'segUnk' + x, title: `${r}: outside the partner's listed ranges` }, '·') : mres.has(r) ? el('b', { class: 'segM' + x }, l) : x ? el('span', { class: 'segElm' }, l) : l); }
-        const gsz = groupSize.get(car.group) || 1, uni = (idn(car.id) || {}).uniprot, on = carrierOn(car.id);
+        const gsz = famSize.get(fam(car)) || 1, uni = (idn(car.id) || {}).uniprot, on = carrierOn(car.id);
         const cells = al.columns.map(c => { if (c.kind === 'gap') return el('span', { class: 'cgap', style: { width: GAP_W + 'px' } });
           const l = (car.cells || {})[c.offset];
           return l ? el('span', { class: 'cell', style: { width: PCOL_W + 'px' } }, el('span', { class: 'aabox', style: { background: aaColor(l) } }, l))
@@ -715,7 +719,7 @@ function motifPanel(fi, m) {
           title: `${nameOf(car.id)} · ${car.id} — click to select it (its ${motifLabel(m.id)} residues: ${compact(car.residues)})`,
           on: { click: () => pick(car.id), keydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(car.id); } } } },
           el('div', { class: 'cleft' }, el('span', { class: 'cname' }, nameOf(car.id) === uni ? uniA(uni) : nameOf(car.id)), uni && nameOf(car.id) !== uni ? uniA(uni, 'cuni') : null,
-            gsz > 1 ? el('span', { class: 'cgrp', title: `related partners: these ${gsz} carriers are one independent group and count once in the classic logo` }, `g${groupNo.get(car.group)}`) : null,
+            gsz > 1 ? el('span', { class: 'cgrp', 'data-family': fam(car), title: `paralog family ${fam(car)}: ${gsz} related carriers (≥ 40 % identity); information only — each still counts once` }, fam(car)) : null,
             el('span', { class: 'carrow', title: car.dir === 1 ? 'read N→C (parallel)' : 'read backwards, C→N (antiparallel, flipped)' }, car.dir === 1 ? '→' : '←'),
             car.aligned ? null : el('span', { class: 'cun' }, 'not in logo'),
             el('span', { class: 'crange' }, lo === hi ? lo : `${lo}–${hi}`)),
@@ -744,7 +748,7 @@ function motifView(fi) {
   const st = { open: true }, head = el('div', { class: 'mhead' }), bsBox = el('div');
   const draw = () => {
     head.replaceChildren(el('button', { type: 'button', class: 'headBtn', 'aria-expanded': st.open ? 'true' : 'false', on: { click: () => { st.open = !st.open; draw(); } } },
-      `${st.open ? '▾' : '▸'} Interface – Bait-side view`), info('One column per bait residue touched by partners. Height grows with the number of independent partner groups (related partners count once); ✱ = significant against letter shuffles (q < 0.05); hatched = untested (fewer than 3 groups). The letters are the partner residues found there. The lanes below are the motifs: click one to show only its residues.'),
+      `${st.open ? '▾' : '▸'} Interface – Bait-side view`), info('One column per bait residue touched by partners. Height grows with the number of partners (each counts once); ✱ = significant against letter shuffles (q < 0.05); hatched = untested (fewer than 3 partners). The letters are the partner residues found there. The lanes below are the motifs: click one to show only its residues.'),
       el('span', { class: 'hmeta', title: `${p1.length} bait residues · ${nT} tested · ${nS} with q < ${Q_SIG} · partners used ${e.partners_used}/${e.partners_total} · shuffle control: ${e.control.false_elements} false element${e.control.false_elements === 1 ? '' : 's'}, columns ${e.control.false_columns.join('/')}` }, `${nS} of ${nT} tested residues significant`),
       st.open && p1.length ? viewToggle(VIEW.baitClassic, 'baitClassic', 'bait side') : null);
     bsBox.replaceChildren(...(!st.open ? [] : p1.length ? baitSide(fi).filter(Boolean) : [el('div', { class: 'summary' }, 'No partner residues here.')]));

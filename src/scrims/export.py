@@ -23,23 +23,25 @@ Schema "scrims/1" (top-level keys):
                   | null (no pairwise PAE: unknown, not empty); pairs = the confident pairs behind n_pairs,
                   as pairs.tsv (2026-12-01),
                   motif: null (no partner touches it, or the engine did not run) |
-                         {panel1: [{pos, n_groups, agree, q, letters, letters_grouped}],
-                          (letters = share of partner residues at the bait residue; letters_grouped =
-                           the same with each partner group of >= motif_id_group identity weighing 1
-                           in total, split over its members -- the bait-side classic logo's input)
-                          elements: [{positions, n_groups, q, letters, orientation, consistency,
-                                      carriers: [{id, group, residues, map}]}],
-                          motifs: [{id, elements, positions, n_groups, carriers, bipartite,
+                         {panel1: [{pos, n_partners, agree, q, letters}],
+                          (letters = share of partner residues at the bait residue; every partner counts
+                           once -- no partner grouping since 2026-12-02)
+                          elements: [{positions, q, letters, orientation, consistency,
+                                      carriers: [{id, residues, map}]}],
+                          motifs: [{id, elements, positions, carriers, bipartite,
                                     linked_by, touching, candidates: [{elm, name, tier,
-                                    groups_matched, groups, expected, p, domain, matches}]}],
+                                    n_partners_matched, expected, p, domain, matches}],
+                                    kind, paralogs}],
                           (candidates = known ELM classes its partners match beyond chance,
-                           scrims.motif_candidates; [] = none suggested)
-                          motif_relations: [{a, b, relation, shared_positions, k, exclusive,
-                                             q_dep, status}],
+                           scrims.motif_candidates; [] = none suggested;
+                           kind = linear / mixed / domain-like from the partners' monomer models,
+                           scrims.disorder; paralogs = which partners are related, scrims.paralogs)
+                          motif_relations: [{a, b, relation, shared_positions, n_shared_partners,
+                                             exclusive, q_dep, status}],
                           bipartite, alternative, control: {false_elements, false_columns},
                           partners_used, partners_total,
                           alignments: {motif id: scrims.motif_align.align_motif(...)}}}]
-  motif_engine  {engine, params, groups: {prediction: group id}} | null
+  motif_engine  {engine, params} | null
 
 The per-interface `motif` block has the shape of the companion website's
 `motif_elements_confidence` entries (viz_int webexport, schema 0.9), without its
@@ -77,43 +79,45 @@ def _touching(touch, m, S2):
             for c in cars}
 
 
-def _motif_block(r, groups, seed=None, int_seq=None, bait_domains=frozenset()):
+def _motif_block(r, seed=None, int_seq=None, bait_domains=frozenset()):
     """One interface's engine result in the website's 0.9 entry shape (viz_int
     webexport._motif_elements_confidence, minus gene/uniprot/cif per carrier)."""
     S2 = r["panel2"]["shuffle"]
     els = []
     for el in S2["elements"]:
-        els.append({"positions": [int(x) for x in el["positions"]], "n_groups": int(el["n_groups"]),
+        els.append({"positions": [int(x) for x in el["positions"]],
                     "q": _f(el["q"]), "letters": el["letters"], "orientation": el["orientation"],
                     "consistency": _f(el["consistency"]),
-                    "carriers": [{"id": pr, "group": groups.get(pr, pr),
+                    "carriers": [{"id": pr,
                                   "residues": [int(x) for x in el["residues"][pr]],
                                   "map": {str(k): int(v) for k, v in el["map"][pr].items()}}
                                  for pr in sorted(el["residues"])]})
 
     def pair_rows(rows, qk):
-        return [{"a": int(x["a"]), "b": int(x["b"]), "k": int(x["k"]), "q": _f(x[qk]),
+        return [{"a": int(x["a"]), "b": int(x["b"]), "n_shared_partners": int(x["n_shared_partners"]), "q": _f(x[qk]),
                  "linkers": [[o, int(n)] for o, n in x["linkers"]],
                  **({"fixed_linker": bool(x["fixed_linker"])} if "fixed_linker" in x else {})}
                 for x in rows]
     return {
-        "panel1": [{"pos": int(c["pos"]), "n_groups": int(c["n_groups"]), "agree": _f(c["agree"]),
-                    "q": _f((c["q"] or {}).get("shuffle")), "letters": c["letters"],
-                    "letters_grouped": c.get("letters_grouped", {})} for c in r["panel1"]],
+        "panel1": [{"pos": int(c["pos"]), "n_partners": int(c["n_partners"]), "agree": _f(c["agree"]),
+                    "q": _f((c["q"] or {}).get("shuffle")), "letters": c["letters"]} for c in r["panel1"]],
         "elements": els,
         "motifs": [{"id": m["id"], "elements": [int(x) for x in m["elements"]],
-                    "positions": [int(x) for x in m["positions"]], "n_groups": int(m["n_groups"]),
+                    "positions": [int(x) for x in m["positions"]],
                     "carriers": list(m["carriers"]), "bipartite": bool(m["bipartite"]),
                     "linked_by": list(m.get("linked_by", [])),
                     # every carrier residue touching the motif's bait positions (display only; viz_int 2026-10-07)
                     **({"touching": _touching(r["touch"], m, S2)} if "touch" in r else {}),
                     # known ELM class its partners match beyond chance (viz_int IMPROVEMENTS #41; 2026-10-12)
                     **({"candidates": motif_candidates(seed, r["_iface"], m, S2["elements"], r.get("touch") or {},
-                                                       int_seq, groups, bait_domains)} if int_seq else {})}
+                                                       int_seq, bait_domains)} if int_seq else {}),
+                    # 2026-12-02: linear / mixed / domain-like (scrims.disorder) and related partners (scrims.paralogs)
+                    **({"kind": m["kind"]} if "kind" in m else {}),
+                    **({"paralogs": m["paralogs"]} if "paralogs" in m else {})}
                    for m in S2.get("motifs", [])],
         "motif_relations": [{"a": x["a"], "b": x["b"], "relation": x["relation"],
                              "shared_positions": [int(y) for y in x["shared_positions"]],
-                             "k": int(x["k"]), "exclusive": bool(x["exclusive"]), "q_dep": _f(x["q_dep"]),
+                             "n_shared_partners": int(x["n_shared_partners"]), "exclusive": bool(x["exclusive"]), "q_dep": _f(x["q_dep"]),
                              "status": x.get("status", "unresolved")} for x in S2.get("motif_relations", [])],
         "bipartite": pair_rows(S2["bipartite"], "q_enr"),
         "alternative": pair_rows(S2["alternative"], "q_dep"),
@@ -133,7 +137,6 @@ def document(res):
     b_idx = [k for k, ok in enumerate(res.M_signal.sum(1) > 0) if ok] if res.M_signal.size else []
     row_order = [b_idx[k] for k in binder_clustering(res.M_signal[b_idx])[0]] if b_idx else []
     eng = res.motifs or {}
-    groups = eng.get("groups", {})
     seed = (res.bait.get("identity") or {}).get("gene") or res.screen_dir.name
     bait_domains = parse_domains(res.params.get("bait_domains", ""))
     binders = set(res.identities) | {pr for pr, ok in zip(res.preds, res.M_signal.sum(1) > 0) if ok} \
@@ -151,7 +154,7 @@ def document(res):
         r = (eng.get("ifaces") or {}).get(iid)
         motif = None
         if r is not None:
-            motif = _motif_block({**r, "_iface": iid}, groups, seed, res.int_seq, bait_domains)
+            motif = _motif_block({**r, "_iface": iid}, seed, res.int_seq, bait_domains)
             motif["alignments"] = {m["id"]: align_motif(motif, m, partners) for m in motif["motifs"]}
         ifaces.append({"id": iid, "significant": bool(row["significant"]),
                        "segments": [[int(a), int(b)] for a, b in row["segments"]],
@@ -176,7 +179,7 @@ def document(res):
                    "rmsf": {"residues": [int(x) for x in g_res], "values": [round(float(x), 3) for x in g_rmsf]}},
         "sites": [{k: (_f(v) if isinstance(v, float) else v) for k, v in s.items()} for s in res.sites],
         "interfaces": ifaces,
-        "motif_engine": ({"engine": eng.get("engine"), "params": eng.get("params"), "groups": groups}
+        "motif_engine": ({"engine": eng.get("engine"), "params": eng.get("params")}
                          if eng else None),
     }
 
@@ -214,12 +217,10 @@ def write_tables(doc, outdir):
     for i in doc["interfaces"]:
         for c in (i["motif"] or {}).get("panel1", []):
             rows.append([i["id"], c["pos"], doc["bait"]["sequence"][c["pos"] - 1] if doc["bait"]["sequence"] else "",
-                         c["n_groups"], "" if c["agree"] is None else c["agree"],
+                         c["n_partners"], "" if c["agree"] is None else c["agree"],
                          "" if c["q"] is None else c["q"],
-                         ";".join(f"{a}:{v}" for a, v in sorted(c["letters"].items(), key=lambda kv: -kv[1])),
-                         ";".join(f"{a}:{v}" for a, v in sorted(c.get("letters_grouped", {}).items(), key=lambda kv: -kv[1]))])
-    tsv("bait_side.tsv", ["interface", "bait_residue", "bait_aa", "n_groups", "agreement", "q", "partner_letters",
-                          "partner_letters_grouped"], rows)
+                         ";".join(f"{a}:{v}" for a, v in sorted(c["letters"].items(), key=lambda kv: -kv[1]))])
+    tsv("bait_side.tsv", ["interface", "bait_residue", "bait_aa", "n_partners", "agreement", "q", "partner_letters"], rows)
     rows = []
     for i in doc["interfaces"]:
         m = i["motif"] or {}
@@ -229,16 +230,21 @@ def write_tables(doc, outdir):
                      for c in mo["carriers"]]
             # 2026-10-09: the motif consensus (motif_align.motif_consensus; before: the top letter of every column)
             cons = "-".join(t for _, t in al.get("consensus") or [])
-            rows.append([i["id"], i["significant"], mo["id"], ";".join(map(str, mo["positions"])), mo["n_groups"],
-                         len(mo["carriers"]), ",".join(mo["linked_by"]), mo["bipartite"], cons,
+            kd, pg = mo.get("kind") or {}, mo.get("paralogs") or {}
+            rows.append([i["id"], i["significant"], mo["id"], ";".join(map(str, mo["positions"])),
+                         len(mo["carriers"]), kd.get("label", ""), kd.get("n_partners_disordered", ""),
+                         kd.get("n_partners_with_data", ""), pg.get("n_families", ""),
+                         pg.get("n_partners_with_paralog", ""), pg.get("largest_family", ""),
+                         ",".join(mo["linked_by"]), mo["bipartite"], cons,
                          al.get("quality", ""), al.get("quality_top", ""),
                          min((m["elements"][k]["q"] for k in mo["elements"] if m["elements"][k]["q"] is not None), default=""),
                          "antiparallel" if al.get("flipped") else "",
-                         ";".join(f"{c['elm']} ({c['tier']}, {c['groups_matched']}/{c['groups']} groups, p={c['p']:.2g}, "
+                         ";".join(f"{c['elm']} ({c['tier']}, {c['n_partners_matched']}/{len(mo['carriers'])} partners, p={c['p']:.2g}, "
                                   f"domain {c['domain']})" for c in mo.get("candidates") or []),
                          ";".join(names)])
-    tsv("motifs.tsv", ["interface", "interface_significant", "motif", "bait_residues", "n_groups", "n_carriers",
-                       "linked_by", "bipartite", "partner_consensus", "quality_bits", "quality_top_pct", "motif_q", "orientation",
+    tsv("motifs.tsv", ["interface", "interface_significant", "motif", "bait_residues", "n_partners", "kind",
+                       "n_partners_disordered", "n_partners_with_data", "n_families", "n_partners_with_paralog",
+                       "largest_family", "linked_by", "bipartite", "partner_consensus", "quality_bits", "quality_top_pct", "motif_q", "orientation",
                        "known_class", "carriers"], rows)
 
 

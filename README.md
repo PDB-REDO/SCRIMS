@@ -114,6 +114,26 @@ it shows the FFAT-like motif on the MSP domain.
 
 `report.html` shows the same views interactively, with linked selection.
 
+### Linear motif or domain-like (optional)
+
+Every partner counts once in the motif engine. Each motif also reports which of its
+partners are related (paralog families: at least 40 % identity, every pair within a
+family). This is information only and never changes the statistics.
+
+To label each motif **linear**, **mixed** or **domain-like**, give SCRIMS the
+partners' monomer models. Build the table once, then pass it to `run`:
+
+    scrims monomers AFDB_PROTEOME_DIR -o monomers/ --workers 16
+    scrims run VAPA_screen/ -o VAPA_out/ --monomers monomers/
+
+`AFDB_PROTEOME_DIR` holds AlphaFold DB monomer models (`AF-<accession>-F1-model_v*.cif[.gz]`),
+for example an unpacked proteome archive from the AlphaFold DB FTP site. A partner is
+disordered when at least half of its motif stretch is exposed in its monomer model.
+Exposed means relative solvent accessibility averaged over 25 residues above 0.581, the
+AlphaFold-disorder rule MobiDB uses. A motif is linear when at least half of its partners
+are disordered, mixed when some are, and domain-like when none are. Partners are matched
+to monomers by exact sequence. Without `--monomers`, the label reads "not computed".
+
 ## Outputs
 
 | file | what |

@@ -53,25 +53,24 @@ def test_motif_engine_runs_on_every_interface(run):
     assert set(eng["ifaces"]) == set(run.interfaces["interface"])
     site = next(i for i, v in run.partners.items() if v and 12 in run.iface_res[i])
     cols = {c["pos"]: c for c in eng["ifaces"][site]["panel1"]}
-    # four partners, four different residue types -> four groups touch residue 12
-    assert cols["12"]["n_groups"] == 4
-    assert cols["12"]["agree"] is not None          # >= 3 groups: tested
-    # every partner is its own group: no two share 40 % identity
-    assert len(set(eng["groups"].values())) == len(eng["groups"])
+    # four partners, four different residue types -> four partners touch residue 12
+    assert cols["12"]["n_partners"] == 4
+    assert cols["12"]["agree"] is not None          # >= 3 partners: tested
+    # 2026-12-02: no partner grouping -- the engine returns no group map
+    assert "groups" not in eng
 
 
-def test_bait_side_letters_grouped(run):
-    """letters_grouped (the bait-side classic logo's input): per column it sums to 1, and with
-    every partner its own group it equals the plain shares (vote-weighted per group)."""
+def test_bait_side_letters(run):
+    """letters (the bait-side logos' input; every partner counts once since 2026-12-02): per column they sum to 1,
+    and the removed group-weighted copy is gone from the document."""
     from scrims.export import document
     for r in run.motifs["ifaces"].values():
         for c in (r or {}).get("panel1", []):
-            assert set(c["letters_grouped"]) == set(c["letters"])
-            if c["letters_grouped"]:
-                assert sum(c["letters_grouped"].values()) == pytest.approx(1.0, abs=0.01)
+            if c["letters"]:
+                assert sum(c["letters"].values()) == pytest.approx(1.0, abs=0.01)
     doc = document(run)
     p1 = [c for i in doc["interfaces"] if i["motif"] for c in i["motif"]["panel1"]]
-    assert p1 and all("letters_grouped" in c for c in p1)
+    assert p1 and not any("letters_grouped" in c or "n_groups" in c for c in p1)
     for i in doc["interfaces"]:
         for al in ((i["motif"] or {}).get("alignments") or {}).values():
             for car in al["carriers"]:
@@ -105,13 +104,13 @@ def test_dssp_is_the_default_and_missing_mkdssp_is_a_clear_error(screen, monkeyp
 
 @needs_dssp
 def test_the_two_nulls_differ_only_in_how_letters_are_pooled(screen):
-    """Same partners, same positions, same groups either way; only the shuffle changes."""
+    """Same partners, same positions either way; only the shuffle changes."""
     a = analyze(screen, P=200, motif_n_perm=50, motif_ss="dssp").motifs
     b = analyze(screen, P=200, motif_n_perm=50, motif_ss="none").motifs
-    assert a["groups"] == b["groups"] and set(a["ifaces"]) == set(b["ifaces"])
+    assert set(a["ifaces"]) == set(b["ifaces"])
     for i in a["ifaces"]:
-        pa = [(c["pos"], c["n_groups"], c["agree"]) for c in a["ifaces"][i]["panel1"]]
-        pb = [(c["pos"], c["n_groups"], c["agree"]) for c in b["ifaces"][i]["panel1"]]
+        pa = [(c["pos"], c["n_partners"], c["agree"]) for c in a["ifaces"][i]["panel1"]]
+        pb = [(c["pos"], c["n_partners"], c["agree"]) for c in b["ifaces"][i]["panel1"]]
         assert pa == pb                                  # observed agreement does not depend on the null
 
 
@@ -132,7 +131,7 @@ def test_document_tables_figures_and_chimerax(run, tmp_path):
     write_tables(back, tmp_path)
     for f in ("partners.tsv", "bait_side.tsv", "motifs.tsv"):
         assert (tmp_path / f).exists()
-    assert (tmp_path / "bait_side.tsv").read_text().split("\n")[0].endswith("partner_letters\tpartner_letters_grouped")
+    assert (tmp_path / "bait_side.tsv").read_text().split("\n")[0].endswith("q\tpartner_letters")
     views.overview(back, tmp_path / "o.png")
     for k in range(len(back["interfaces"])):
         views.interface_card(back, k, tmp_path / f"c{k}.png")
@@ -151,9 +150,9 @@ def test_document_tables_figures_and_chimerax(run, tmp_path):
 # ------------------------------------------------ the motif logo (website port)
 def _entry(orientation="parallel"):
     return {"elements": [{"orientation": orientation, "carriers": [
-        {"id": "a", "group": "a", "map": {"10": 100, "12": 103}},
-        {"id": "b", "group": "b", "map": {"12": 203, "10": 200}},
-        {"id": "c", "group": "c", "map": {"12": 52, "14": 70}}]}]}
+        {"id": "a", "map": {"10": 100, "12": 103}},
+        {"id": "b", "map": {"12": 203, "10": 200}},
+        {"id": "c", "map": {"12": 52, "14": 70}}]}]}
 
 
 def _partners():
@@ -195,9 +194,9 @@ def test_logo_votes_direction_even_when_elements_agree():
     """1a (2026-10-07): VAPA I3 OSBPL7 binds antiparallel inside a 'parallel' element; read forwards, its residues
     landed 100+ offsets away. Its positions vote: c's residues fall as the bait rises, so it is read backwards."""
     entry = {"elements": [{"orientation": "parallel", "carriers": [
-        {"id": "a", "group": "a", "map": {"10": 100, "12": 102, "14": 104}},
-        {"id": "b", "group": "b", "map": {"10": 200, "12": 202, "14": 204}},
-        {"id": "c", "group": "c", "map": {"10": 54, "12": 52, "14": 50}}]}]}
+        {"id": "a", "map": {"10": 100, "12": 102, "14": 104}},
+        {"id": "b", "map": {"10": 200, "12": 202, "14": 204}},
+        {"id": "c", "map": {"10": 54, "12": 52, "14": 50}}]}]}
     al = align_motif(entry, {"elements": [0], "carriers": ["a", "b", "c"]}, None)
     d = {c["id"]: c["dir"] for c in al["carriers"]}
     assert d == {"a": 1, "b": 1, "c": -1}
@@ -234,9 +233,9 @@ def test_logo_register_by_consensus_not_one_position():
     carrier. b put its FIRST F on bait 52 where a and c put their second, but b's other positions agree with a and c;
     the consensus step lines b up with them instead of shifting the whole row by one."""
     entry = {"elements": [{"orientation": "parallel", "carriers": [
-        {"id": "a", "group": "a", "map": {"50": 352, "52": 351, "53": 350, "56": 354, "64": 353}},
-        {"id": "b", "group": "b", "map": {"52": 345, "53": 346, "56": 349, "64": 348}},
-        {"id": "c", "group": "c", "map": {"52": 361, "53": 360, "56": 364, "64": 363}}]}]}
+        {"id": "a", "map": {"50": 352, "52": 351, "53": 350, "56": 354, "64": 353}},
+        {"id": "b", "map": {"52": 345, "53": 346, "56": 349, "64": 348}},
+        {"id": "c", "map": {"52": 361, "53": 360, "56": 364, "64": 363}}]}]}
     partners = [{"id": "a", "ranges": [[348, 354, "H", "EEFFDAH"]]},
                 {"id": "b", "ranges": [[343, 349, "H", "EEFFDAH"]]},
                 {"id": "c", "ranges": [[358, 364, "H", "EEFFDAH"]]}]
@@ -253,8 +252,8 @@ def test_logo_shows_every_touching_residue_not_only_the_mapped_one():
     motif's own E (349) vanished from the logo although it touches bait 54 too. `touching` adds it to the columns;
     placement is unchanged (it uses the map)."""
     entry = {"elements": [{"orientation": "parallel", "carriers": [
-        {"id": "a", "group": "a", "map": {"52": 351, "54": 348}},
-        {"id": "b", "group": "b", "map": {"52": 361, "54": 358}}]}]}
+        {"id": "a", "map": {"52": 351, "54": 348}},
+        {"id": "b", "map": {"52": 361, "54": 358}}]}]}
     partners = [{"id": "a", "ranges": [[348, 352, "H", "EEFFD"]]}, {"id": "b", "ranges": [[358, 362, "H", "EEFFD"]]}]
     motif = {"elements": [0], "carriers": ["a", "b"]}
     before = {c["id"]: c["cells"] for c in align_motif(entry, motif, partners)["carriers"]}
@@ -273,7 +272,7 @@ def test_binding_subgroups_split_by_geometry_only():
     The letters are identical for all six, so only geometry can have split them."""
     from scrims.motif_align import binding_subgroups
     A = {"10": 100, "12": 102}; B = {"14": 100, "16": 102}
-    cars = [{"id": f"{k}{i}", "group": f"{k}{i}", "map": dict(mp if k == "a" else B)}
+    cars = [{"id": f"{k}{i}", "map": dict(mp if k == "a" else B)}
             for k, mp in (("a", A), ("b", B)) for i in (1, 2, 3)]
     for c in cars:                      # everyone also touches bait 12 so the motif aligns as one
         c["map"].setdefault("12", 102)
@@ -287,22 +286,22 @@ def test_binding_subgroups_split_by_geometry_only():
     assert binding_subgroups(align_motif(entry, same, None), same) == []    # one way of binding: no split
 
 
-def test_motif_quality_counts_related_partners_once():
-    """2026-10-09 (user option C): quality = bits of the 5 most conserved columns, paralog groups counted once.
-    Three groups all with L at both columns: each column = 4.32 - e(3) bits. Adding two more members of group a
-    (same letters) must not raise it -- a family repeated is one piece of evidence."""
+def test_motif_quality_counts_every_partner_once():
+    """2026-10-09 (user option C): quality = bits of the 5 most conserved columns. Since 2026-12-02 every partner
+    counts once (no paralog groups): three partners all with L at both columns give 2 x (4.32 - e(3)) bits, five give
+    2 x (4.32 - e(5))."""
     import math
     from scrims.logo import small_sample_correction
     from scrims.motif_align import motif_quality
     def run(extra):
-        cars = [{"id": x, "group": x, "map": {"10": 100, "12": 102}} for x in ("a", "b", "c")]
-        cars += [{"id": f"a{k}", "group": "a", "map": {"10": 100, "12": 102}} for k in range(extra)]
+        cars = [{"id": x, "map": {"10": 100, "12": 102}} for x in ("a", "b", "c")]
+        cars += [{"id": f"a{k}", "map": {"10": 100, "12": 102}} for k in range(extra)]
         parts = [{"id": c["id"], "ranges": [[100, 102, "H", "LxL"]]} for c in cars]
         al = align_motif({"elements": [{"orientation": "parallel", "carriers": cars}]},
                          {"elements": [0], "carriers": [c["id"] for c in cars]}, parts)
         return motif_quality(al)
-    want = 2 * (math.log2(20) - small_sample_correction(3))
-    assert abs(run(0) - want) < 1e-3 and abs(run(2) - want) < 1e-3
+    assert abs(run(0) - 2 * (math.log2(20) - small_sample_correction(3))) < 1e-3
+    assert abs(run(2) - 2 * (math.log2(20) - small_sample_correction(5))) < 1e-3
 
 # ------------------------------------------------- identities from the header
 HEADER = """data_x

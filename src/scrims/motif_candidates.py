@@ -10,13 +10,13 @@ A motif is suggested an ELM class when its carriers match that class's pattern b
   - carrier stretch = its motif residues (element maps, plus touching residues between its first and last mapped one --
     the residues the motif panel shows) +- FLANK, from the full partner chain;
   - every ELM binding class (data/elms_index.tsv, ELM 1.4 download 2026-09-29; MOD_ and CLV_ excluded);
-  - a GROUP (related partners) matches if any member's stretch matches; chance per member = (k + 1) / (N_SHUF + 1), k =
+  - every partner counts once (2026-12-02: no partner grouping); chance per partner = (k + 1) / (N_SHUF + 1), k =
     composition-preserving shuffles of its own stretch that match (seeded per bait/interface/motif/carrier; the +1
-    keeps an estimate from 200 shuffles from claiming p = 0); per group 1 - prod(1 - p_member); observed matched groups
-    vs the Poisson-binomial of those chances -> P(X >= observed);
+    keeps an estimate from 200 shuffles from claiming p = 0); observed matched partners vs the Poisson-binomial of
+    those chances -> P(X >= observed);
   - suggested when p < 0.05 / (classes tested in this motif) (Bonferroni within the motif), observed >= 2 x expected,
-    and >= 3 groups or >= half of them match;
-  - tier "likely" when >= 5 groups match and p <= 1e-6, else "possible" (few carriers cannot separate a rare real motif
+    and >= 3 partners or >= half of them match;
+  - tier "likely" when >= 5 partners match and p <= 1e-6, else "possible" (few carriers cannot separate a rare real motif
     from a lucky match -- the tier says so);
   - domain evidence (never a filter): "supported" when the bait carries a domain ELM lists for the class (same Pfam
     accession or clan, or InterPro id), "not found" when the bait is annotated in the scheme ELM uses and lacks it,
@@ -44,7 +44,7 @@ from scrims.structures import aa1
 
 DATA = Path(__file__).parent / "data"
 FLANK, N_SHUF, ALPHA, FOLD, TOP = 8, 200, 0.05, 2.0, 2
-LIKELY_GROUPS, LIKELY_P = 5, 1e-6
+LIKELY_PARTNERS, LIKELY_P = 5, 1e-6
 
 
 @lru_cache(maxsize=1)
@@ -96,11 +96,11 @@ def _pb_tail(ps, k):
     return float(dist[k:].sum())
 
 
-def motif_candidates(seed, iface, motif, elements, touch, int_seq, groups, bait_domains=frozenset()):
-    """[{elm, name, regex, tier, groups_matched, groups, expected, p, domain, matches: {carrier: [start, end]}}] (lowest p
+def motif_candidates(seed, iface, motif, elements, touch, int_seq, bait_domains=frozenset()):
+    """[{elm, name, regex, tier, n_partners_matched, expected, p, domain, matches: {carrier: [start, end]}}] (lowest p
     first, <= TOP) for one engine motif. `seed` = the bait's name (gene, else the screen name; seeds the shuffles),
     `elements` = the interface's engine elements (map per carrier), `touch` = {carrier: {bait: [residues]}}
-    (screen.py), `int_seq` = {carrier: {residue: three-letter name}}, `groups` = {carrier: group}."""
+    (screen.py), `int_seq` = {carrier: {residue: three-letter name}}."""
     elm, _, _ = _tables()
     pos = {int(x) for x in motif["positions"]}
     maps = collections.defaultdict(dict)
@@ -122,33 +122,25 @@ def motif_candidates(seed, iface, motif, elements, touch, int_seq, groups, bait_
         for _ in range(N_SHUF):
             rng.shuffle(letters)
             shuf[c].append("".join(letters))
-    byg = collections.defaultdict(list)
-    for c in seg:
-        byg[groups.get(c, c)].append(c)
     tested = []
     for eid, name, rx in elm:
         hit = {c: rx.search(seg[c][0]) for c in seg}
-        obs = sum(any(hit[c] for c in mem) for mem in byg.values())
+        obs = sum(1 for c in seg if hit[c])
         if obs < 2:
             continue
-        pg = []
-        for mem in byg.values():
-            q = 1.0
-            for c in mem:
-                q *= 1 - (sum(1 for s in shuf[c] if rx.search(s)) + 1) / (N_SHUF + 1)
-            pg.append(1 - q)
-        exp = sum(pg)
+        pc = [(sum(1 for s in shuf[c] if rx.search(s)) + 1) / (N_SHUF + 1) for c in seg]
+        exp = sum(pc)
         matches = {c: [seg[c][1][h.start()], seg[c][1][h.end() - 1]] for c, h in hit.items() if h}
-        tested.append(dict(elm=eid, name=name, regex=rx.pattern, groups_matched=obs, groups=len(byg), expected=round(exp, 2),
-                           p=_pb_tail(pg, obs), matches=matches))
+        tested.append(dict(elm=eid, name=name, regex=rx.pattern, n_partners_matched=obs, expected=round(exp, 2),
+                           p=_pb_tail(pc, obs), matches=matches))
     cut = ALPHA / max(1, len(tested))
     good = [t for t in tested
-            if t["p"] < cut and t["groups_matched"] >= FOLD * max(t["expected"], 1e-9)
-            and (t["groups_matched"] >= 3 or t["groups_matched"] >= 0.5 * t["groups"])]
-    good.sort(key=lambda t: (t["p"], -t["groups_matched"]))
+            if t["p"] < cut and t["n_partners_matched"] >= FOLD * max(t["expected"], 1e-9)
+            and (t["n_partners_matched"] >= 3 or t["n_partners_matched"] >= 0.5 * len(seg))]
+    good.sort(key=lambda t: (t["p"], -t["n_partners_matched"]))
     out = []
     for t in good[:TOP]:
-        t["tier"] = "likely" if t["groups_matched"] >= LIKELY_GROUPS and t["p"] <= LIKELY_P else "possible"
+        t["tier"] = "likely" if t["n_partners_matched"] >= LIKELY_PARTNERS and t["p"] <= LIKELY_P else "possible"
         t["domain"] = domain_evidence(bait_domains, t["elm"])
         t["p"] = float(f"{t['p']:.3g}")
         out.append(t)
