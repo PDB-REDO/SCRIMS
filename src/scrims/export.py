@@ -31,11 +31,13 @@ Schema "scrims/1" (top-level keys):
                           motifs: [{id, elements, positions, carriers, bipartite,
                                     linked_by, touching, candidates: [{elm, name, tier,
                                     n_partners_matched, expected, p, domain, matches}],
-                                    kind, paralogs}],
+                                    kind, paralogs, conservation}],
                           (candidates = known ELM classes its partners match beyond chance,
                            scrims.motif_candidates; [] = none suggested;
                            kind = linear / mixed / domain-like from the partners' monomer models,
-                           scrims.disorder; paralogs = which partners are related, scrims.paralogs)
+                           scrims.disorder; paralogs = which partners are related, scrims.paralogs;
+                           conservation = evolutionary conservation of the partner stretches,
+                           scrims.motif_conservation, with --conservation)
                           motif_relations: [{a, b, relation, shared_positions, n_shared_partners,
                                              exclusive, q_dep, status}],
                           bipartite, alternative, control: {false_elements, false_columns},
@@ -113,7 +115,8 @@ def _motif_block(r, seed=None, int_seq=None, bait_domains=frozenset()):
                                                        int_seq, bait_domains)} if int_seq else {}),
                     # 2026-12-02: linear / mixed / domain-like (scrims.disorder) and related partners (scrims.paralogs)
                     **({"kind": m["kind"]} if "kind" in m else {}),
-                    **({"paralogs": m["paralogs"]} if "paralogs" in m else {})}
+                    **({"paralogs": m["paralogs"]} if "paralogs" in m else {}),
+                    **({"conservation": m["conservation"]} if "conservation" in m else {})}
                    for m in S2.get("motifs", [])],
         "motif_relations": [{"a": x["a"], "b": x["b"], "relation": x["relation"],
                              "shared_positions": [int(y) for y in x["shared_positions"]],
