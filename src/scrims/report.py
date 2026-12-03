@@ -82,10 +82,10 @@ button{font:inherit;color:inherit}
 .hbtn{background:none;border:0;padding:0;font-weight:650;font-size:13px;cursor:pointer;color:#191c20}
 .hmeta{font-size:11.5px;color:#7c828b}
 .bs{display:flex;gap:6px}.gut{position:relative;flex:0 0 112px}.gl{position:absolute;right:4px;font-size:10.5px;color:#7c828b;white-space:nowrap}
-.laneBtn{position:absolute;right:4px;font:600 11px var(--mono);background:#eef0f3;border:1px solid #d0d3d9;border-radius:4px;padding:0 5px;cursor:pointer;color:#191c20}
-.laneBtn[aria-pressed="true"]{background:var(--hl);border-color:#111418}
 .scroll{overflow-x:auto}svg text{font-family:var(--sans)}
 .summary{font-size:12.5px;color:#4a5058;margin:6px 0 2px}
+.relAll{font:inherit;font-size:11.5px;color:#3d5a80;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}.relList{margin-top:4px;font-size:11.5px;color:#7c828b}
+.mlane:focus{outline:none}.mlane:focus-visible rect[rx]{stroke:#3d5a80;stroke-width:2px}
 .mplate{--ink:#191c20;--ink-2:#4a5058;--ink-3:#7c828b;--line:#e2e4e8;--line-2:#d0d3d9;--panel-2:#f3f4f6;--sel:#111418;
 --sel-fill:rgba(17,20,24,.07);color:var(--ink);border:1px solid var(--line-2);padding:14px;overflow:visible}
 .mplate .mhead{align-items:center}
@@ -463,6 +463,9 @@ function pageKey() {
 
 // ------------------------------------------------------------------- motif engine view
 const COL_W = 16, JUMP_W = 5, ROW_GROUPS = 12, ROW_SIG = 12, LOGO_H = 80, ROW_BAIT = 16, ROW_NUM = 26, LANE_H = 13, LANE_GAP = 4;
+// 2026-12-03 (viz_int website, user: busy interfaces cluttered): motifs whose segments do not overlap share a lane row;
+// each segment carries its short id ("M3") just before its start and is itself the keyboard handle
+const LANE_LABEL_CH = 6, LANE_SEP = 8, LANE_PAD = 4 + 3 * LANE_LABEL_CH;
 const PCOL_W = 18, GAP_W = 30, LEFT_W = 210, OTHER_FILL = '#c3c7cd', GREY_LETTER = '#d3d7dc';
 // the two logo views, one switch per side for the whole page: classic on the partner side, evidence on the bait side
 const VIEW = { baitClassic: false, partnerClassic: true };
@@ -521,9 +524,16 @@ function baitCols(fi, active) {
 function baitSide(fi) {
   const f = D.interfaces[fi], e = f.motif, classic = VIEW.baitClassic, active = activeMotif(fi), cols = baitCols(fi, active);
   const xs = []; let x = 0; cols.forEach((c, i) => { if (i > 0 && c.pos - cols[i - 1].pos > 1) x += JUMP_W; xs.push(x); x += COL_W; });
-  const maxG = Math.max(1, ...cols.map(c => c.nPartners)), width = (xs.length ? xs[xs.length - 1] + COL_W : COL_W) + 2;
+  const maxG = Math.max(1, ...cols.map(c => c.nPartners)), colsW = (xs.length ? xs[xs.length - 1] + COL_W : COL_W) + 2, width = colsW + LANE_PAD;
   const yLogo = ROW_GROUPS + ROW_SIG, yBait = yLogo + LOGO_H, yNum = yBait + ROW_BAIT, yLanes = yNum + ROW_NUM + 4;
-  const height = yLanes + e.motifs.length * (LANE_H + LANE_GAP);
+  // lane segments among the shown columns, packed greedily left to right (a motif with no shown residue -- filtered to
+  // another motif -- has no segment; "show all" brings it back)
+  const colOf = new Map(cols.map((c, i) => [c.pos, i]));
+  const segs = e.motifs.flatMap(m => { const idx = m.positions.map(p => colOf.get(p)).filter(v => v !== undefined); if (!idx.length) return [];
+    const x0 = xs[Math.min(...idx)], x1 = xs[Math.max(...idx)] + COL_W; return [{ m, idx, x0, x1, start: x0 - 3 - m.id.length * LANE_LABEL_CH, row: 0 }]; });
+  const rowEnd = [];
+  [...segs].sort((a, b) => a.x0 - b.x0).forEach(sg => { let r = rowEnd.findIndex(v => v + LANE_SEP <= sg.start); if (r < 0) { r = rowEnd.length; rowEnd.push(0); } sg.row = r; rowEnd[r] = sg.x1; });
+  const height = yLanes + rowEnd.length * (LANE_H + LANE_GAP);
   const ics = cols.map(c => infoContent(c.freq.map(([, v]) => v), c.n)), axisMax = bitsAxisMax(ics);
   const classicEmpty = classic && cols.length > 0 && cols.every(c => c.n <= 1);
   const toggle = m => setSel(active && active.id === m.id ? { iface: fi, motif: null, carrier: null } : { iface: fi, motif: m.id, carrier: null });
@@ -532,12 +542,14 @@ function baitSide(fi) {
     gl(ROW_GROUPS, ROW_SIG, `✱ q < ${Q_SIG}`, 'significant against letter shuffles (BH q, all partners)'),
     ...(classic ? [el('div', { class: 'glAxis', style: { top: yLogo + 'px', height: LOGO_H + 'px', lineHeight: LOGO_H + 'px' } }, 'bits'), ...bitsTicks(yLogo, LOGO_H, axisMax)]
       : [gl(yLogo, LOGO_H, 'partner residues', 'column height ∝ √ partners (busiest column = full); letters = shares of the partner residues there')]),
-    gl(yBait, ROW_BAIT, 'bait residue'), gl(yNum, ROW_NUM, 'position'));
+    gl(yBait, ROW_BAIT, 'bait residue'), gl(yNum, ROW_NUM, 'position'),
+    rowEnd.length ? gl(yLanes, LANE_H, 'motifs', 'one segment per motif (several share a row when they do not overlap); click it, or Tab + Enter, to show only that motif') : null);
   const svg = sv('svg', { width, height, 'data-bait-mode': classic ? 'classic' : 'evidence', role: 'img',
     'aria-label': `Bait-side ${classic ? 'classic logo' : 'evidence view'}${active ? ` of ${motifLabel(active.id)}` : ''}: ${cols.length} bait residues` });
   svg.append(sv('defs', {}, sv('pattern', { id: `hatch${fi}`, width: 5, height: 5, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
     sv('line', { x1: 0, y1: 0, x2: 0, y2: 5, stroke: '#d6d9de', 'stroke-width': 2 }))));
-  if (classic) svg.append(sv('line', { x1: 0, x2: width, y1: yLogo + LOGO_H, y2: yLogo + LOGO_H, stroke: '#d0d3d9', 'stroke-width': 1 }));
+  const plot = sv('g', { transform: `translate(${LANE_PAD} 0)` }); svg.append(plot);   // room for a lane label before column 0
+  if (classic) plot.append(sv('line', { x1: 0, x2: colsW, y1: yLogo + LOGO_H, y2: yLogo + LOGO_H, stroke: '#d0d3d9', 'stroke-width': 1 }));
   cols.forEach((c, i) => {
     const X = xs[i], untested = c.q === null, sig = !untested && c.q < Q_SIG, hEvid = LOGO_H * Math.sqrt(c.nPartners / maxG);
     const ic = ics[i], colH = classic ? (ic / axisMax) * LOGO_H : hEvid, src = classic ? c.freq : c.shares;
@@ -557,26 +569,21 @@ function baitSide(fi) {
     g.append(sv('text', { x: X + COL_W / 2, y: yBait + 12, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#111418', style: 'font-family:var(--mono)' }, bait));
     g.append(sv('text', { transform: `translate(${X + COL_W / 2 + 3} ${yNum + 2}) rotate(90)`, 'font-size': 8.5, fill: '#7c828b', style: 'font-family:var(--mono)' }, c.pos));
     g.append(sv('rect', { x: X, y: 0, width: COL_W, height: yNum + ROW_NUM, fill: 'transparent' }));
-    svg.append(g);
+    plot.append(g);
   });
-  const colOf = new Map(cols.map((c, i) => [c.pos, i]));
-  e.motifs.forEach((m, li) => {
-    const y = yLanes + li * (LANE_H + LANE_GAP), idx = m.positions.map(p => colOf.get(p)).filter(v => v !== undefined), on = !!active && active.id === m.id;
-    gut.append(el('button', { class: 'laneBtn', 'data-lane-btn': m.id, 'aria-pressed': on ? 'true' : 'false', title: on ? `${m.id}: show every residue again` : `${m.id}: show only this motif`,
-      style: { top: y + 'px', height: LANE_H + 'px', lineHeight: (LANE_H - 2) + 'px' }, on: { click: () => toggle(m) } }, motifLabel(m.id)));
-    let g;
-    if (!idx.length) {      // filtered to another motif and no shared residue: an empty, still clickable lane
-      g = sv('g', { style: 'cursor:pointer', 'data-lane': m.id }, sv('title', {}, `${motifLabel(m.id)}: not among the shown residues — click to show it`),
-        sv('rect', { x: 0, y, width, height: LANE_H, fill: 'transparent' }),
-        sv('line', { x1: 0, x2: width, y1: y + LANE_H / 2, y2: y + LANE_H / 2, stroke: '#e2e4e8', 'stroke-dasharray': '3 3' }));
-    } else {
-      const x0 = xs[Math.min(...idx)], x1 = xs[Math.max(...idx)] + COL_W;
-      g = sv('g', { style: 'cursor:pointer', 'data-lane': m.id, 'data-on': on ? 1 : 0 }, sv('title', {}, `${motifLabel(m.id)}: bait ${compact(m.positions)} — click to ${on ? 'show every residue again' : 'show only it'}`),
-        sv('rect', { x: x0, y: y - 1, width: x1 - x0, height: LANE_H + 2, fill: 'transparent' }),
-        sv('line', { x1: x0, x2: x1, y1: y + LANE_H / 2, y2: y + LANE_H / 2, stroke: '#9aa1aa', 'stroke-width': 1 }),
-        ...idx.map(ci => sv('rect', { x: xs[ci] + 0.5, y, width: COL_W - 1, height: LANE_H, rx: 2, fill: on ? HL : '#3b4552', stroke: on ? '#111418' : 'none', 'stroke-width': on ? 1.5 : 0 })));
-    }
-    g.addEventListener('click', () => toggle(m)); svg.append(g);
+  segs.forEach(({ m, idx, x0, x1, start, row }) => {
+    const y = yLanes + row * (LANE_H + LANE_GAP), on = !!active && active.id === m.id;
+    const tip = `${motifLabel(m.id)}: bait ${compact(m.positions)} — click to ${on ? 'show every residue again' : 'show only it'}`;
+    const g = sv('g', { class: 'mlane', style: 'cursor:pointer', 'data-lane': m.id, 'data-lane-btn': m.id, 'data-on': on ? 1 : 0, role: 'button', tabindex: 0,
+      'aria-pressed': on ? 'true' : 'false', 'aria-label': tip }, sv('title', {}, tip),
+      sv('rect', { x: start, y: y - 1, width: x1 - start, height: LANE_H + 2, fill: 'transparent' }),
+      sv('line', { x1: x0, x2: x1, y1: y + LANE_H / 2, y2: y + LANE_H / 2, stroke: '#9aa1aa', 'stroke-width': 1 }),
+      ...idx.map(ci => sv('rect', { x: xs[ci] + 0.5, y, width: COL_W - 1, height: LANE_H, rx: 2, fill: on ? HL : '#3b4552', stroke: on ? '#111418' : 'none', 'stroke-width': on ? 1.5 : 0 })),
+      sv('text', { x: x0 - 3, y: y + LANE_H - 3, 'text-anchor': 'end', 'font-size': 9.5, 'font-weight': 700, fill: on ? '#111418' : '#4a5058',
+        'text-decoration': on ? 'underline' : null, style: 'font-family:var(--mono)' }, m.id));
+    g.addEventListener('click', () => toggle(m));
+    g.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(m); } });
+    plot.append(g);
   });
   const nCar = active ? e.alignments[active.id].carriers.length : 0;
   return [active ? el('div', { class: 'filterBanner', 'data-filter-banner': 1 }, 'showing ', el('b', {}, motifLabel(active.id)),
@@ -596,14 +603,20 @@ function motifPanel(fi, m) {
   let al = alBase;
   const det = el('details', { class: 'motif', 'data-motif': m.id });
   const n1 = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
-  det.append(el('summary', {}, el('b', {}, motifLabel(m.id)), el('span', { class: 'mmeta' }, `${m.positions.length} bait res · ${n1(m.carriers.length, 'partner')}`),
-    m.paralogs ? el('span', { class: 'mmeta', 'data-paralogs': m.paralogs.n_partners_with_paralog, title: 'related partners (≥ 40 % identity over the shorter chain, every pair within a family): information only — every partner counts once' },
-      `· ${n1(m.paralogs.n_families, 'family').replace('familys', 'families')} · ${m.paralogs.n_partners_with_paralog} with a paralog here (largest family: ${m.paralogs.largest_family})`) : null,
-    m.kind ? el('span', { class: 'badge', 'data-kind': m.kind.label, title: KIND_TIP }, KIND_TEXT[m.kind.label] + (['linear', 'mixed', 'domain-like'].includes(m.kind.label) ? ` · ${m.kind.n_partners_disordered} of ${m.kind.n_partners_with_data} partners disordered` : '')) : null, info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C. "antiparallel" = its partners run against the bait; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. The bits here rate the motif: the information of its 5 most conserved positions, every partner counted once; “top N%” = its rank among 78 reference motifs (31 proteins); q = its significance against letter shuffles.'),
+  // 2026-12-03 (viz_int website, user: busy interfaces too wordy): the row keeps partners, bits and the badges; bait
+  // residues, paralog families, q and the disordered counts moved into hover text (their data-* attributes stay)
+  const mq = motifQ(e, m);
+  det.append(el('summary', {}, el('b', {}, motifLabel(m.id)),
+    el('span', { class: 'mmeta', 'data-paralogs': m.paralogs ? m.paralogs.n_partners_with_paralog : null, 'data-motif-q': mq,
+      title: [`${n1(m.positions.length, 'bait residue')} · ${n1(m.carriers.length, 'partner')}`,
+        m.paralogs ? `${n1(m.paralogs.n_families, 'paralog family').replace('familys', 'families')}; ${m.paralogs.n_partners_with_paralog} with a paralog here (largest family: ${m.paralogs.largest_family}). Related = at least 40 % identical over the shorter chain. Information only — every partner counts once.` : null,
+        mq !== null ? `q ${mq.toPrecision(1)}: the motif's significance (its strongest element against letter shuffles, Benjamini–Hochberg)` : null].filter(Boolean).join('\n') },
+      n1(m.carriers.length, 'partner')),
+    m.kind ? el('span', { class: 'badge', 'data-kind': m.kind.label,
+      title: (['linear', 'mixed', 'domain-like'].includes(m.kind.label) ? `${m.kind.n_partners_disordered} of ${m.kind.n_partners_with_data} partners disordered.\n` : '') + KIND_TIP }, KIND_TEXT[m.kind.label]) : null, info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C. "antiparallel" = its partners run against the bait; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. The bits here rate the motif: the information of its 5 most conserved positions, every partner counted once; “top N%” = its rank among 78 reference motifs (31 proteins); q = its significance against letter shuffles.'),
     alBase.quality !== undefined ? el('span', { class: 'mmeta', 'data-quality': alBase.quality, 'data-quality-top': alBase.quality_top,
       title: `motif quality: information of its 5 most conserved positions, every partner counted once${alBase.quality_top !== undefined ? `; top ${alBase.quality_top}% of the 78 reference motifs (31 proteins; median 4.5 bits)` : ''}` },
       `· ${alBase.quality.toFixed(1)} bits${alBase.quality_top !== undefined ? ` · top ${alBase.quality_top}%` : ''}`) : null,
-    motifQ(e, m) !== null ? el('span', { class: 'mmeta', 'data-motif-q': motifQ(e, m), title: "the motif's significance: its strongest element against letter shuffles (Benjamini–Hochberg q)" }, `· q ${motifQ(e, m).toPrecision(1)}`) : null,
     alBase.flipped ? el('span', { class: 'badge', 'data-flipped': 1, title: 'its partners run against the bait (C→N along it); shown N→C' }, 'antiparallel') : null,
     m.bipartite ? el('span', { class: 'badge', title: 'two elements of this motif are carried together at a linker distance (bipartite)' }, 'bipartite') : null,
     ...m.linked_by.map(l => el('span', { class: 'badge', title: l === 'carriers' ? 'elements joined because the same partners carry them beyond chance'
@@ -755,8 +768,23 @@ function motifView(fi) {
   };
   draw(); onSel(draw);
   const rel = e.motifs.length === 0 ? el('div', { class: 'summary', 'data-motif-summary': 1 }, 'No motif found')
-    : e.motifs.length > 1 ? el('div', { class: 'summary', 'data-motif-summary': 1 }, e.motif_relations.map(r => `${motifLabel(r.a)}–${motifLabel(r.b)} ${r.relation === 'same_pocket' ? 'same pocket' : 'separate sites'} · ${r.status === 'different' ? 'different (competing)' : 'unresolved, too few carriers to tell'}`).join(' · ')) : null;
+    : e.motifs.length > 1 ? relationsLine(e.motif_relations) : null;
   return el('div', { class: 'plate mplate', 'data-motif-view': f.id }, head, bsBox, rel, ...e.motifs.map(m => motifPanel(fi, m)));
+}
+
+// 2026-12-03 (viz_int website, user: busy interfaces too wordy): up to 3 pairs listed as before; more become one count
+// line naming only the resolved (competing) pairs, the full list behind "show all"
+function relationsLine(rels) {
+  const where = r => r.relation === 'same_pocket' ? 'same pocket' : 'separate sites';
+  const full = rels.map(r => `${motifLabel(r.a)}–${motifLabel(r.b)} ${where(r)} · ${r.status === 'different' ? 'different (competing)' : 'unresolved, too few carriers to tell'}`).join(' · ');
+  if (rels.length <= 3) return el('div', { class: 'summary', 'data-motif-summary': 1 }, full);
+  const nSame = rels.filter(r => r.relation === 'same_pocket').length, diff = rels.filter(r => r.status === 'different');
+  const list = el('div', { class: 'relList', hidden: true }, full);
+  const btn = el('button', { type: 'button', class: 'relAll', 'aria-expanded': 'false', 'data-relations-all': 1,
+    on: { click: () => { const o = list.hidden; list.hidden = !o; btn.setAttribute('aria-expanded', o ? 'true' : 'false'); btn.textContent = o ? 'hide list' : 'show all'; } } }, 'show all');
+  return el('div', { class: 'summary', 'data-motif-summary': 1 }, el('b', {}, `${rels.length} motif pairs`), ` (${nSame} same pocket, ${rels.length - nSame} separate sites)`,
+    diff.length === 0 ? '; none resolved (too few carriers to tell) '
+      : `; ${diff.length} different (competing): ${diff.map(r => `${motifLabel(r.a)}–${motifLabel(r.b)} ${where(r)}`).join(', ')}; the rest unresolved `, btn, list);
 }
 
 // ------------------------------------------------------------------- partners
