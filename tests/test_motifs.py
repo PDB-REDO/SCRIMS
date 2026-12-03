@@ -350,3 +350,33 @@ def test_quality_rank_against_the_fixed_reference():
     assert len(QUALITY_REFERENCE) == 78 and QUALITY_REFERENCE == sorted(QUALITY_REFERENCE)
     assert quality_top(99) == 1 and quality_top(0) == 99
     assert quality_top(6.699) == 41          # 31 reference motifs above 6.699 bits
+
+
+# ------------------------------------------------------------ motif grouping
+class _P:                                                   # motif_groups reads only self.P
+    from scrims.motifs import ENGINE_DEFAULTS
+    P = dict(ENGINE_DEFAULTS)
+
+
+def _el(pos, carriers, letter="L"):
+    return dict(positions=[str(x) for x in pos], letters=[{letter: 1.0} for _ in pos],
+                residues={c: [10 * i + 1, 10 * i + 2] for i, c in enumerate(carriers)})
+
+
+def test_parts_carried_by_exactly_the_same_partners_are_one_motif():
+    """2026-12-03 (user, RAD21L1): with 6 partners on the interface, 3 identical carriers give p = 1/C(6,3) = 0.05, so
+    the carrier test can never join them; separate bait residues and letters cannot either. They are one motif."""
+    from scrims.motifs import _Engine
+    descs = [_el([1, 3], "abc", "L"), _el([10, 12], "abc", "W"), _el([20, 22], "abc", "D"), _el([30, 32], "def", "K")]
+    motifs, rel, epairs = _Engine.motif_groups(_P(), descs, set("abcdef"), [])
+    assert not any(r["link"] for r in epairs if {r["a"], r["b"]} <= {0, 1, 2})     # no element link on its own
+    assert [m["elements"] for m in motifs] == [[0, 1, 2], [3]]
+    assert motifs[0]["linked_by"] == ["same_partners"] and motifs[1]["linked_by"] == []
+    assert motifs[0]["carriers"] == ["a", "b", "c"] and motifs[0]["positions"] == ["1", "3", "10", "12", "20", "22"]
+
+
+def test_motifs_whose_carrier_sets_differ_stay_apart():
+    from scrims.motifs import _Engine
+    descs = [_el([1, 3], "abc", "L"), _el([10, 12], "abcd", "W")]
+    motifs, _, _ = _Engine.motif_groups(_P(), descs, set("abcdef"), [])
+    assert [m["elements"] for m in motifs] == [[0], [1]]

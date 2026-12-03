@@ -660,7 +660,12 @@ class _Engine:
         use them, which is never merged. Linked elements form a MOTIF (connected components). Each pair of motifs gets
           relation  same_pocket (shared bait residues) | separate_sites
           status    "different" only with positive evidence (carrier depletion q < Q, i.e. `exclusive`), otherwise
-                    "unresolved" -- too few carriers to tell. No new threshold: Q and the filter's BLOSUM62 >= 1."""
+                    "unresolved" -- too few carriers to tell. No new threshold: Q and the filter's BLOSUM62 >= 1.
+        Same partners (2026-12-03, user): after the links above, motifs carried by EXACTLY the same set of partners are
+        one motif (linked_by gains "same_partners"). With few partners the carrier test cannot reach Q (best p for 3
+        identical carriers among N is 1/C(N,3): 0.05 at N = 6), so one bait segment bound by the same 3 partners was
+        reported as up to 14 motifs. Identical carrier sets can never be depleted, so the depletion veto is untouched.
+        Applied to whole motifs, not to element pairs: motifs whose full carrier sets differ stay apart."""
         n, N, Q = len(descs), max(1, len(partners_present)), self.P["Q"]
         G = [set(d["residues"]) for d in descs]
 
@@ -704,11 +709,15 @@ class _Engine:
         comps = collections.defaultdict(list)
         for i in range(n):
             comps[find(i)].append(i)
+        same = collections.defaultdict(list)                     # same partners: one motif per identical carrier set
+        for idx in comps.values():
+            same[frozenset(p for i in idx for p in descs[i]["residues"])].append(idx)
         bset = {(r["a"], r["b"]) for r in bip}
         motifs = []
-        for idx in sorted(comps.values(), key=min):
+        for idx, joined in sorted(((sorted(sum(v, [])), len(v) > 1) for v in same.values()), key=lambda g: g[0][0]):
             carriers = sorted({p for i in idx for p in descs[i]["residues"]})
-            links = sorted({r["link"] for r in epairs if r["link"] and r["a"] in idx and r["b"] in idx})
+            links = sorted({r["link"] for r in epairs if r["link"] and r["a"] in idx and r["b"] in idx} |
+                           ({"same_partners"} if joined else set()))
             motifs.append(dict(id=f"M{len(motifs) + 1}", elements=idx,
                                positions=sorted({x for i in idx for x in descs[i]["positions"]}, key=lambda c: (int(c), c)),
                                carriers=carriers, linked_by=links,

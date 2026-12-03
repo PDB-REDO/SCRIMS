@@ -620,6 +620,7 @@ function motifPanel(fi, m) {
     alBase.flipped ? el('span', { class: 'badge', 'data-flipped': 1, title: 'its partners run against the bait (C→N along it); shown N→C' }, 'antiparallel') : null,
     m.bipartite ? el('span', { class: 'badge', title: 'two elements of this motif are carried together at a linker distance (bipartite)' }, 'bipartite') : null,
     ...m.linked_by.map(l => el('span', { class: 'badge', title: l === 'carriers' ? 'elements joined because the same partners carry them beyond chance'
+      : l === 'same_partners' ? 'parts joined because exactly the same partners carry them (too few partners for the chance test)'
       : 'elements joined because they share bait residues with similar preferred amino acids (BLOSUM62 ≥ 1)' }, `linked by ${l}`)), cxBtn(`view ${f.id}_${m.id}; select ${f.id}_${m.id}`)));
   const body = el('div', { class: 'mbody' }); det.append(body);
   const st = { table: false, lastCarrier: null, sub: null };
