@@ -42,10 +42,9 @@ from scrims.logo import bits_axis_max, build_stack, group_weighted, info_content
 
 CONF_LO, CONF_HI = "#f7fcf5", "#00441b"
 RMSF_LO, RMSF_HI = "#efedf5", "#3f007d"
-# 2026-12-02: the motif's `kind` (scrims.disorder) as shown
-KIND_TEXT = {"linear": "Linear motif", "mixed": "Mixed", "domain-like": "Domain-like",
-             "too few partners with data": "too few partners with monomer data", "no data": "no monomer data",
-             "not computed": "linear / domain-like not computed"}
+# 2026-12-04: the motif's `kind` (scrims.disorder) as shown
+KIND_TEXT = {"linear": "Linear motif", "multipartite": "Multipartite", "mixed": "Mixed", "domain-like": "Domain-like",
+             "no data": "no monomer data", "not computed": "linear / domain-like not computed"}
 
 
 def motif_label(mid):
@@ -545,9 +544,10 @@ def interface_card(doc, iface_index, path, dpi=200):
         head = (f"{len(m['positions'])} bait res · {len(m['carriers'])} partner{'s' if len(m['carriers']) != 1 else ''}"
                 + (f" · {pg['n_families']} famil{'ies' if pg['n_families'] != 1 else 'y'} · "
                    f"{pg['n_partners_with_paralog']} with a paralog here (largest family {pg['largest_family']})" if pg else "")
-                + (f" · {KIND_TEXT.get(kd['label'], kd['label'])}"
-                   + (f" ({kd['n_partners_disordered']} of {kd['n_partners_with_data']} partners disordered)"
-                      if kd["label"] in ("linear", "mixed", "domain-like") else "") if kd else "")
+                + (f" · {KIND_TEXT.get(kd['label'], kd['label'])}" + (f" ({kd['description']})" if kd.get("description") else "")
+                   if kd else "")
+                + (f" · score {m['profile']['score']:.2f}, {'clear' if m['profile'].get('clear') else 'not clear'}"
+                   if m.get("profile") else "")
                 + (" · bipartite" if m["bipartite"] else "")
                 + "".join(f" · linked by {x}" for x in m["linked_by"]))
         cv.text(16, y + 4, motif_label(m["id"]), size=9, weight="bold")

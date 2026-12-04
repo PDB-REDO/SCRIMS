@@ -231,9 +231,12 @@ function infoContent(freqs, n) {
   let H = 0; for (const f0 of freqs) { const f = f0 / tot; if (f > 0) H -= f * Math.log2(f); }
   return Math.max(0, LOG2_20 - (H + smallSampleCorrection(n)));
 }
-// the motif's kind (2026-12-02, scrims.disorder)
-const KIND_TEXT = { 'linear': 'Linear motif', 'mixed': 'Mixed', 'domain-like': 'Domain-like', 'too few partners with data': 'too few partners with monomer data', 'no data': 'no monomer data', 'not computed': 'linear / domain-like not computed' };
-const KIND_TIP = 'From each partner\'s own monomer model (e.g. AlphaFold DB) with DSSP: a partner is disordered when at least half of its motif stretch is exposed (25-residue mean relative solvent accessibility > 0.581, the AlphaFold-disorder rule). Linear motif = at least half of the partners disordered; Mixed = some; Domain-like = none.';
+// the motif's kind (2026-12-04, scrims.disorder)
+const KIND_TEXT = { 'linear': 'Linear motif', 'multipartite': 'Multipartite', 'mixed': 'Mixed', 'domain-like': 'Domain-like', 'no data': 'no monomer data', 'not computed': 'linear / domain-like not computed' };
+const KIND_TIP = 'From each partner\'s own monomer model (e.g. AlphaFold DB) with DSSP, over every partner residue touching the motif: linear = within 20 residues and exposed (mean 25-residue relative solvent accessibility ≥ 0.57); domain loop = within 20, buried; multipartite = spread over more than 20, exposed, mostly not helix; long helix = spread, exposed, mostly helix; folded spread = spread, buried. The motif is Linear when at least half of its partners are linear, Multipartite when at least half are multipartite, Mixed when some are either, else Domain-like.';
+const kindTitle = k => (k.partner_classes && Object.keys(k.partner_classes).length ? `${Object.entries(k.partner_classes).map(([c, n]) => `${n} ${c}`).join(', ')} (of ${k.n_partners_with_data} partners with monomer data)${k.description ? `; mostly ${k.description}` : ''}.\n` : '') + KIND_TIP;
+// the partner-side profile (2026-12-04, scrims.motif_profile)
+const PROFILE_TIP = 'Score 0–1: how uniform the aligned partner residues are, column by column, corrected for how many partners there are (more partners, more trustworthy), averaged over the filled columns; 1 = every position identical in a very deep profile. Clear = the motif beats scrambled versions of its own partners\' letters (100, re-aligned the same way; Benjamini–Hochberg across the motifs of this run). Scrambled letters score about 0.07.';
 // every key weighs 1 in total, split over its items present; items: [letter, key] (key = partner id)
 function groupWeighted(items) {
   const members = new Map(); for (const [, g] of items) members.set(g, (members.get(g) || 0) + 1);
@@ -612,11 +615,14 @@ function motifPanel(fi, m) {
         m.paralogs ? `${n1(m.paralogs.n_families, 'paralog family').replace('familys', 'families')}; ${m.paralogs.n_partners_with_paralog} with a paralog here (largest family: ${m.paralogs.largest_family}). Related = at least 40 % identical over the shorter chain. Information only — every partner counts once.` : null,
         mq !== null ? `q ${mq.toPrecision(1)}: the motif's significance (its strongest element against letter shuffles, Benjamini–Hochberg)` : null].filter(Boolean).join('\n') },
       n1(m.carriers.length, 'partner')),
-    m.kind ? el('span', { class: 'badge', 'data-kind': m.kind.label,
-      title: (['linear', 'mixed', 'domain-like'].includes(m.kind.label) ? `${m.kind.n_partners_disordered} of ${m.kind.n_partners_with_data} partners disordered.\n` : '') + KIND_TIP }, KIND_TEXT[m.kind.label]) : null, info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C. "antiparallel" = its partners run against the bait; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. The bits here rate the motif: the information of its 5 most conserved positions, every partner counted once; “top N%” = its rank among 78 reference motifs (31 proteins); q = its significance against letter shuffles.'),
-    alBase.quality !== undefined ? el('span', { class: 'mmeta', 'data-quality': alBase.quality, 'data-quality-top': alBase.quality_top,
-      title: `motif quality: information of its 5 most conserved positions, every partner counted once${alBase.quality_top !== undefined ? `; top ${alBase.quality_top}% of the 78 reference motifs (31 proteins; median 4.5 bits)` : ''}` },
-      `· ${alBase.quality.toFixed(1)} bits${alBase.quality_top !== undefined ? ` · top ${alBase.quality_top}%` : ''}`) : null,
+    m.kind ? el('span', { class: 'badge', 'data-kind': m.kind.label, 'data-kind-description': m.kind.description || null,
+      title: kindTitle(m.kind) }, KIND_TEXT[m.kind.label] + (m.kind.description ? ` · ${m.kind.description}` : '')) : null, info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C. "antiparallel" = its partners run against the bait; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. Score and clear come from the partner-side profile: ' + PROFILE_TIP),
+    m.profile ? el('span', { class: 'mmeta', 'data-score': m.profile.score, 'data-clear': m.profile.clear ? 1 : 0, 'data-p-scrambled': m.profile.p,
+      title: PROFILE_TIP + `\nThis motif: score ${m.profile.score.toFixed(2)}; scrambled versions ${m.profile.scrambled_mean !== null ? m.profile.scrambled_mean.toFixed(2) : '—'} on average; p ${m.profile.p.toPrecision(2)}.` },
+      `· score ${m.profile.score.toFixed(2)}`) : null,
+    m.profile ? el('span', { class: 'badge', 'data-verdict': m.profile.clear ? 'clear' : 'not clear', title: PROFILE_TIP }, m.profile.clear ? 'clear' : 'not clear') : null,
+    m.paralogs && m.paralogs.n_families === 1 && m.carriers.length > 1 ? el('span', { class: 'badge', 'data-one-family': 1,
+      title: 'every partner of this motif belongs to one paralog family: a high score can come from shared ancestry' }, 'one family') : null,
     alBase.flipped ? el('span', { class: 'badge', 'data-flipped': 1, title: 'its partners run against the bait (C→N along it); shown N→C' }, 'antiparallel') : null,
     m.bipartite ? el('span', { class: 'badge', title: 'two elements of this motif are carried together at a linker distance (bipartite)' }, 'bipartite') : null,
     ...m.linked_by.map(l => el('span', { class: 'badge', title: l === 'carriers' ? 'elements joined because the same partners carry them beyond chance'
@@ -651,7 +657,11 @@ function motifPanel(fi, m) {
     body.replaceChildren();
     body.append(el('div', { class: 'mtop' }, viewToggle(classic, 'partnerClassic', `${motifLabel(m.id)} partner side`)));
     // consensus (A) over the carriers on show (viz_int 2026-10-09)
-    const cons = st.sub !== null ? (alBase.subgroup_consensus || [])[st.sub] : alBase.consensus;
+    // 2026-12-04: the motif's consensus = the profile's (clear motifs only; pieces joined by " / "); a binding
+    // sub-group keeps its own display consensus
+    const profCons = m.profile && m.profile.clear && m.profile.consensus
+      ? m.profile.consensus.split(' / ').flatMap((pc, i) => [...(i ? [[null, '…']] : []), ...(pc.match(/\[[A-Z]+\]|[A-Zx]/g) || []).map(t => [null, t])]) : null;
+    const cons = st.sub !== null ? (alBase.subgroup_consensus || [])[st.sub] : profCons;
     // 2026-10-10: consensus as coloured residue boxes, best example as a chip (website-identical design)
     const consTok = tok => tok === 'x' ? el('span', { class: 'cDot' }, '·') : tok === '…' ? el('span', { class: 'cDot' }, '…')
       : el('span', { class: 'cBox' }, ...(tok.startsWith('[') ? tok.slice(1, -1).split('') : [tok]).map((l, i, a) =>

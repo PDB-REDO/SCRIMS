@@ -16,8 +16,8 @@ Writes, in OUTDIR:
     interfaces.tsv   one row per 3-D interface, with its member segments
     partners.tsv     one row per interface x prey: tiered residue ranges
     bait_side.tsv    one row per interface x bait residue: partners, agreement, q, prey letters
-    motifs.tsv       one row per motif: bait residues, partners, linear / mixed / domain-like, paralog families,
-                     prey consensus
+    motifs.tsv       one row per motif: bait residues, partners, linear / multipartite / mixed / domain-like,
+                     paralog families, profile score, clear (against scrambled versions), consensus
     matrix.npz       M_pae (raw Angstrom, NaN = no contact), M_signal, res_ids, preds
     summary.json     bait, parameters, counts, and every skipped prediction with a reason
 """
@@ -98,7 +98,7 @@ def main(argv=None):
                           "known-motif suggestion (does the bait carry the domain ELM lists?); optional")
     run.add_argument("--monomers", dest="monomers", type=str, default=None,
                      help="monomer table from `scrims monomers` (e.g. the AlphaFold DB proteome of the partners): "
-                          "labels each motif linear / mixed / domain-like; without it the label is 'not computed'")
+                          "labels each motif linear / multipartite / mixed / domain-like; without it the label is 'not computed'")
     run.add_argument("--conservation", dest="conservation", type=str, default=None,
                      help="per-residue conservation table (omicMSA JSD; needs --monomers): adds each motif's "
                           "evolutionary conservation (score vs a same-state background, percentile)")

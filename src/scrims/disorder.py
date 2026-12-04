@@ -1,10 +1,10 @@
 """
-Linear motif or domain-like: is each partner's motif stretch disordered in the partner's OWN (monomer) model?
+Linear motif or domain-like: how does each partner bind the motif, judged from the partner's OWN (monomer) model?
 
-Added 2026-12-02 (viz_int user decisions; viz_int MEMORY.md 2026-12-02). Calibrated on the 7,012 motifs of the human
-proteome screen (viz_int results/proteome_motifs_20261125): partners disordered by this rule carry bait-consistent
-ELM instances at 9.9x chance; a motif labelled "linear" is 22x enriched over the rest and holds 98.4 % of the ELM
-hits; "mixed" motifs are at chance (0.95x).
+Added 2026-12-02 (viz_int user decisions); the per-partner and per-motif rule below replaced the first version
+(disordered share of the stretch) on 2026-12-04 (viz_int motif-logic review, viz_int MEMORY.md 2026-12-03/04). On the
+13,641 motifs of the human proteome census: linear 2,981 (23.7 % overlap a known ELM instance), multipartite 98
+(15.3 %), mixed 1,802 (5.5 %), domain-like 8,760 (0.5 %).
 
 Per residue (the AlphaFold-disorder rule of Piovesan, Monzon & Tosatto, Protein Sci 2022, which MobiDB uses as
 `prediction-disorder-alphafold`):
@@ -15,15 +15,23 @@ in the partner's MONOMER model (e.g. its AlphaFold DB entry), never in the compl
 complex and hides its disorder (viz_int pilot, 1,000 partners: complex kappa 0.24 vs MobiDB; partner cut out of the
 complex 0.68; AlphaFold DB v6 monomer with this code 0.967, 99.8 % of residues called as MobiDB calls them).
 
-Per partner of a motif: stretch = first..last partner residue touching the motif's bait positions; DISORDERED when
->= half of its residues are; `score` = mean rsa25 over the stretch (enrichment rises with it); `span` = stretch length;
-`pieces` = runs of touching residues split at gaps > 3.
-Per motif, over the partners with monomer data:
-  "linear"        >= half disordered
-  "mixed"         some, but fewer than half (shown; not a linear-motif candidate)
-  "domain-like"   none
-  "too few partners with data"   < MIN_DATA partners have monomer data
-  "no data"       none has
+Per partner of a motif (2026-12-04, viz_int motif-logic review; replaces the 2026-12-02 disordered-share rule):
+every partner residue touching the motif's bait positions; `span` = first..last of them; in the monomer model over
+that span: `exposure` = mean rsa25, `helix` = share of DSSP helix (H, G, I). The partner's CLASS:
+  "linear"        span <= MAX_SPAN and exposure >= EXPOSED
+  "domain loop"   span <= MAX_SPAN, buried
+  "multipartite"  span > MAX_SPAN, exposed, helix < HELIX (several short motifs along a disordered stretch)
+  "long helix"    span > MAX_SPAN, exposed, helix >= HELIX (e.g. coiled coils: exposed in the monomer model)
+  "folded spread" span > MAX_SPAN, buried
+MAX_SPAN 20 and EXPOSED 0.57 = the 95th percentile of the span and the 5th percentile of the exposure of partner
+stretches overlapping known ELM instances (viz_int calibration 2026-12-03). `pieces` = runs of touching residues split
+at gaps > 3 (information).
+Per motif, over the partners with monomer data (majority rule; no minimum number of partners):
+  "linear"        >= half of them linear
+  "multipartite"  else >= half multipartite
+  "mixed"         else some linear or multipartite
+  "domain-like"   none; `description` = its most common class among domain loop / folded spread / long helix
+  "no data"       no partner has monomer data
   "not computed"  no monomer table was given
 The monomer of a partner is found by its exact sequence (the partner chain's residues 1..L must equal the monomer's
 sequence); fragmented entries (AlphaFold DB F2, F3 ... for very long proteins) are left out.
@@ -33,6 +41,7 @@ Monomer table = one-off DSSP over a folder of monomer models: `build_monomer_tab
 
 from __future__ import annotations
 
+import collections
 import gzip
 import hashlib
 import json
@@ -50,8 +59,11 @@ SANDER = {"ALA": 106.0, "ARG": 248.0, "ASN": 157.0, "ASP": 163.0, "CYS": 135.0, 
 ONE_TO_THREE = {"A": "ALA", "R": "ARG", "N": "ASN", "D": "ASP", "C": "CYS", "Q": "GLN", "E": "GLU", "G": "GLY",
                 "H": "HIS", "I": "ILE", "L": "LEU", "K": "LYS", "M": "MET", "F": "PHE", "P": "PRO", "S": "SER",
                 "T": "THR", "W": "TRP", "Y": "TYR", "V": "VAL"}
-WIN, CUT, MIN_DATA, PIECE_GAP = 25, 0.581, 3, 3
-LABELS = ("linear", "mixed", "domain-like", "too few partners with data", "no data", "not computed")
+WIN, CUT, PIECE_GAP = 25, 0.581, 3
+MAX_SPAN, EXPOSED, HELIX = 20, 0.57, 0.5
+LABELS = ("linear", "multipartite", "mixed", "domain-like", "no data", "not computed")
+PARTNER_CLASSES = ("linear", "multipartite", "domain loop", "long helix", "folded spread")
+DESCRIPTIONS = ("domain loop", "folded spread", "long helix")      # domain-like; ties go to the first
 
 
 # ----------------------------------------------------------------------------------------- per residue
@@ -179,13 +191,14 @@ class MonomerTable:
         return f"{self.meta.get('source')} ({self.meta.get('mkdssp')})"
 
     def lookup(self, seq):
-        """{'entry', 'rsa25', 'plddt'} for an exact sequence, or None."""
+        """{'entry', 'rsa25', 'plddt', 'ss'} for an exact sequence, or None (ss = DSSP H / E / C per residue)."""
         entry = self.by_sha.get(hashlib.sha1(seq.encode()).hexdigest())
         if entry is None:
             return None
         if entry not in self._cache:
             z = np.load(self.dir / f"{entry}.npz")
-            self._cache[entry] = {"entry": entry, "rsa25": z["rsa25"], "plddt": z["plddt"]}
+            self._cache[entry] = {"entry": entry, "rsa25": z["rsa25"], "plddt": z["plddt"],
+                                  "ss": str(z["ss"]) if "ss" in z.files else None}
         return self._cache[entry]
 
 
@@ -194,12 +207,20 @@ def _pieces(res):
     return 1 + sum(1 for a, b in zip(res, res[1:]) if b - a > PIECE_GAP) if res else 0
 
 
+def partner_class(span, exposure, helix):
+    if span <= MAX_SPAN:
+        return "linear" if exposure >= EXPOSED else "domain loop"
+    if exposure < EXPOSED:
+        return "folded spread"
+    return "long helix" if helix is not None and helix >= HELIX else "multipartite"
+
+
 def classify_motif(carriers, touching, partner_seq, table):
-    """The motif's `kind`: {label, n_partners_disordered, n_partners_with_data, source, partners: {prediction:
-    {disordered, score, span, pieces} | {span, pieces} without monomer data}}.
+    """The motif's `kind`: {label, description, n_partners_with_data, partner_classes: {class: n}, source,
+    partners: {prediction: {span, pieces, exposure, helix, class} | {span, pieces} without monomer data}}.
     `touching` = {carrier: {bait position: [partner residues]}} over the motif's positions; `partner_seq` =
     {carrier: one-letter sequence of the partner chain, residues 1..L} (None when its numbering is not 1..L)."""
-    parts, n_dis, n_data = {}, 0, 0
+    parts, classes = {}, collections.Counter()
     for c in carriers:
         res = sorted({int(r) for rs in (touching.get(c) or {}).values() for r in rs})
         if not res:
@@ -208,20 +229,28 @@ def classify_motif(carriers, touching, partner_seq, table):
         row = {"span": hi - lo + 1, "pieces": _pieces(res)}
         mono = table.lookup(partner_seq[c]) if table is not None and partner_seq.get(c) else None
         if mono is not None and hi <= len(mono["rsa25"]):
-            v = mono["rsa25"][lo - 1:hi]
-            row["score"] = round(float(np.mean(v)), 3)
-            row["disordered"] = bool(np.mean(v > CUT) >= 0.5)
-            n_data += 1; n_dis += row["disordered"]
+            row["exposure"] = round(float(np.mean(mono["rsa25"][lo - 1:hi])), 3)
+            ss = mono.get("ss")
+            row["helix"] = round(sum(x == "H" for x in ss[lo - 1:hi]) / (hi - lo + 1), 3) if ss else None
+            row["class"] = partner_class(row["span"], row["exposure"], row["helix"])
+            classes[row["class"]] += 1
         parts[c] = row
+    n = sum(classes.values())
     if table is None:
         label = "not computed"
-    elif n_data == 0:
+    elif n == 0:
         label = "no data"
-    elif n_data < MIN_DATA:
-        label = "too few partners with data"
+    elif classes["linear"] >= 0.5 * n:
+        label = "linear"
+    elif classes["multipartite"] >= 0.5 * n:
+        label = "multipartite"
+    elif classes["linear"] + classes["multipartite"]:
+        label = "mixed"
     else:
-        label = "linear" if n_dis / n_data >= 0.5 else "mixed" if n_dis else "domain-like"
-    return {"label": label, "n_partners_disordered": n_dis, "n_partners_with_data": n_data,
+        label = "domain-like"
+    desc = max(DESCRIPTIONS, key=lambda k: classes[k]) if label == "domain-like" else None
+    return {"label": label, "description": desc, "n_partners_with_data": n,
+            "partner_classes": {k: classes[k] for k in PARTNER_CLASSES if classes[k]},
             "source": table.source() if table is not None else None, "partners": parts}
 
 

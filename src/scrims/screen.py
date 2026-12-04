@@ -91,6 +91,9 @@ DEFAULTS = dict(
     # per-residue conservation table (omicMSA Jensen-Shannon divergence, built by viz_int's
     # p20_omic_conservation.py); needs `monomers` too. None = no conservation field. Annotation only.
     conservation=None,
+    # per motif, the partner-side profile (scrims.motif_profile, 2026-12-04): anchored alignment, 0-1 score, clear /
+    # not clear against this many scrambled versions (BH across the run's motifs), consensus of clear motifs
+    motif_n_scrambled=100,
 )
 
 
@@ -380,7 +383,8 @@ def analyze(screen_dir, **overrides) -> Result:
             rmsf = global_rmsf(cif_of, bait, binder_preds)
             identities = _identities(screen_dir, bait, cif_of)
             if motifs:
-                _annotate_motifs(motifs, int_seq, p["monomers"], p["conservation"])
+                _annotate_motifs(motifs, int_seq, p["monomers"], p["conservation"], seed=screen_dir.name,
+                                 n_scrambled=p["motif_n_scrambled"])
     elif binder_preds:
         with tempfile.TemporaryDirectory() as tmp:
             cif_of = {pr: readers.model_cif(screen_dir, pr, tmp) for pr in binder_preds}
@@ -399,14 +403,17 @@ def analyze(screen_dir, **overrides) -> Result:
                   int_seq=int_seq, rmsf=rmsf, identities=identities)
 
 
-def _annotate_motifs(motifs, int_seq, monomers, conservation=None):
+def _annotate_motifs(motifs, int_seq, monomers, conservation=None, seed="", n_scrambled=100):
     """Per engine motif (2026-12-02), annotation only -- never used by the statistics:
-    `kind`      linear / mixed / domain-like from each partner's monomer model (scrims.disorder);
+    `kind`      linear / multipartite / mixed / domain-like from each partner's monomer model (scrims.disorder);
+    `profile`   the partner-side profile: anchored alignment, score, clear / not clear, consensus (scrims.motif_profile;
+                `clear` = BH across every motif of this run);
     `paralogs`  which of its partners are related (scrims.paralogs);
     `conservation` (when a conservation table and the monomer table are given) evolutionary conservation of the
                 partner stretches (scrims.motif_conservation); the reference leaves out this screen's motif stretches."""
     import hashlib
     from scrims.disorder import MonomerTable, classify_motif, partner_sequence
+    from scrims.motif_profile import mark_clear, motif_pieces, motif_profile
     from scrims.paralogs import Identities, paralog_summary
     from scrims.structures import aa1
     table = MonomerTable(monomers) if monomers else None
@@ -418,16 +425,22 @@ def _annotate_motifs(motifs, int_seq, monomers, conservation=None):
         from scrims.motif_conservation import ConservationTable
         cons = ConservationTable(conservation)
     seqs = {pr: s for pr, s in full.items() if s}
-    known, todo = {}, []
-    for r in (motifs.get("ifaces") or {}).values():
+    known, todo, profiles = {}, [], []
+    for iface, r in (motifs.get("ifaces") or {}).items():
         if not r:
             continue
         touch = r.get("touch") or {}
-        for m in r["panel2"]["shuffle"].get("motifs", []):
+        S2 = r["panel2"]["shuffle"]
+        els = [{"positions": [int(x) for x in el["positions"]],
+                "carriers": [{"id": pr, "map": el["map"][pr]} for pr in sorted(el["map"])]} for el in S2["elements"]]
+        for m in S2.get("motifs", []):
             pos = {int(x) for x in m["positions"]}
             touching = {c: {b: rs for b, rs in (touch.get(c) or {}).items() if int(b) in pos} for c in m["carriers"]}
             m["kind"] = classify_motif(m["carriers"], touching, full, table)
             m["paralogs"] = paralog_summary(m["carriers"], ident)
+            pieces = motif_pieces(els, m, touching, lambda c, x: one.get(c, {}).get(x))
+            m["profile"] = motif_profile(pieces, f"{seed}|{iface}|{m['id']}", n_scrambled)
+            profiles.append(m["profile"])
             if cons is not None:
                 todo.append((m, touching))
                 for c, tch in touching.items():
@@ -435,6 +448,7 @@ def _annotate_motifs(motifs, int_seq, monomers, conservation=None):
                     if res and seqs.get(c):
                         known.setdefault(hashlib.sha1(seqs[c].encode()).hexdigest(), set()).update(
                             range(res[0] - 1, res[-1]))
+    mark_clear(profiles)
     if cons is not None:                                  # second pass: the reference leaves out every motif stretch
         from scrims.motif_conservation import motif_conservation
         for m, touching in todo:

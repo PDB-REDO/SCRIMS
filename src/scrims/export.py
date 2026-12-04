@@ -31,11 +31,13 @@ Schema "scrims/1" (top-level keys):
                           motifs: [{id, elements, positions, carriers, bipartite,
                                     linked_by, touching, candidates: [{elm, name, tier,
                                     n_partners_matched, expected, p, domain, matches}],
-                                    kind, paralogs, conservation}],
+                                    kind, paralogs, conservation, profile}],
                           (candidates = known ELM classes its partners match beyond chance,
                            scrims.motif_candidates; [] = none suggested;
-                           kind = linear / mixed / domain-like from the partners' monomer models,
-                           scrims.disorder; paralogs = which partners are related, scrims.paralogs;
+                           kind = linear / multipartite / mixed / domain-like from the partners' monomer
+                           models, scrims.disorder; paralogs = which partners are related, scrims.paralogs;
+                           profile = anchored partner-side alignment, 0-1 score, clear (BH across the run's
+                           motifs against scrambled versions) and consensus, scrims.motif_profile;
                            conservation = evolutionary conservation of the partner stretches,
                            scrims.motif_conservation, with --conservation)
                           motif_relations: [{a, b, relation, shared_positions, n_shared_partners,
@@ -116,7 +118,9 @@ def _motif_block(r, seed=None, int_seq=None, bait_domains=frozenset()):
                     # 2026-12-02: linear / mixed / domain-like (scrims.disorder) and related partners (scrims.paralogs)
                     **({"kind": m["kind"]} if "kind" in m else {}),
                     **({"paralogs": m["paralogs"]} if "paralogs" in m else {}),
-                    **({"conservation": m["conservation"]} if "conservation" in m else {})}
+                    **({"conservation": m["conservation"]} if "conservation" in m else {}),
+                    # 2026-12-04: partner-side profile -- anchored alignment, score, clear, consensus (scrims.motif_profile)
+                    **({"profile": m["profile"]} if "profile" in m else {})}
                    for m in S2.get("motifs", [])],
         "motif_relations": [{"a": x["a"], "b": x["b"], "relation": x["relation"],
                              "shared_positions": [int(y) for y in x["shared_positions"]],
@@ -231,23 +235,27 @@ def write_tables(doc, outdir):
             al = m["alignments"][mo["id"]]
             names = [label(next((p["identity"] for p in i["partners"] or [] if p["id"] == c), None), c)
                      for c in mo["carriers"]]
-            # 2026-10-09: the motif consensus (motif_align.motif_consensus; before: the top letter of every column)
-            cons = "-".join(t for _, t in al.get("consensus") or [])
-            kd, pg = mo.get("kind") or {}, mo.get("paralogs") or {}
+            # 2026-12-04: score, clear and consensus from the partner-side profile (scrims.motif_profile); the consensus
+            # only for clear motifs
+            kd, pg, pf = mo.get("kind") or {}, mo.get("paralogs") or {}, mo.get("profile") or {}
             rows.append([i["id"], i["significant"], mo["id"], ";".join(map(str, mo["positions"])),
-                         len(mo["carriers"]), kd.get("label", ""), kd.get("n_partners_disordered", ""),
+                         len(mo["carriers"]), kd.get("label", ""), kd.get("description") or "",
+                         ";".join(f"{k}:{v}" for k, v in (kd.get("partner_classes") or {}).items()),
                          kd.get("n_partners_with_data", ""), pg.get("n_families", ""),
                          pg.get("n_partners_with_paralog", ""), pg.get("largest_family", ""),
-                         ",".join(mo["linked_by"]), mo["bipartite"], cons,
-                         al.get("quality", ""), al.get("quality_top", ""),
+                         pg.get("n_families") == 1 if pg else "",
+                         ",".join(mo["linked_by"]), mo["bipartite"],
+                         pf.get("score", ""), pf.get("p", ""), pf.get("clear", ""),
+                         (pf.get("consensus") or "") if pf.get("clear") else "",
                          min((m["elements"][k]["q"] for k in mo["elements"] if m["elements"][k]["q"] is not None), default=""),
                          "antiparallel" if al.get("flipped") else "",
                          ";".join(f"{c['elm']} ({c['tier']}, {c['n_partners_matched']}/{len(mo['carriers'])} partners, p={c['p']:.2g}, "
                                   f"domain {c['domain']})" for c in mo.get("candidates") or []),
                          ";".join(names)])
     tsv("motifs.tsv", ["interface", "interface_significant", "motif", "bait_residues", "n_partners", "kind",
-                       "n_partners_disordered", "n_partners_with_data", "n_families", "n_partners_with_paralog",
-                       "largest_family", "linked_by", "bipartite", "partner_consensus", "quality_bits", "quality_top_pct", "motif_q", "orientation",
+                       "kind_description", "partner_classes", "n_partners_with_data", "n_families",
+                       "n_partners_with_paralog", "largest_family", "one_family", "linked_by", "bipartite", "score",
+                       "p_scrambled", "clear", "consensus", "element_q_min", "orientation",
                        "known_class", "carriers"], rows)
 
 
