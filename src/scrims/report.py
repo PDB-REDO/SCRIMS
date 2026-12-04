@@ -86,7 +86,7 @@ button{font:inherit;color:inherit}
 .summary{font-size:12.5px;color:#4a5058;margin:6px 0 2px}
 .relAll{font:inherit;font-size:11.5px;color:#3d5a80;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}.relList{margin-top:4px;font-size:11.5px;color:#7c828b}
 .mlane:focus{outline:none}.mlane:focus-visible rect[rx]{stroke:#3d5a80;stroke-width:2px}
-.mplate{--ink:#191c20;--ink-2:#4a5058;--ink-3:#7c828b;--line:#e2e4e8;--line-2:#d0d3d9;--panel-2:#f3f4f6;--sel:#111418;
+.mplate{--ink:#191c20;--ink-2:#4a5058;--ink-3:#7c828b;--line:#e2e4e8;--line-2:#d0d3d9;--panel:#fff;--panel-2:#f3f4f6;--sel:#111418;
 --sel-fill:rgba(17,20,24,.07);color:var(--ink);border:1px solid var(--line-2);padding:14px;overflow:visible}
 .mplate .mhead{align-items:center}
 .headBtn{appearance:none;background:none;border:0;padding:0;font:600 11px/1.4 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);cursor:pointer}
@@ -102,9 +102,11 @@ svg text.glyph{font-family:Arial,Helvetica,"Liberation Sans",sans-serif}
 .classicNote{font-size:11.5px;color:#6b4e00;background:#fff8dc;border:1px dashed #d9a400;border-radius:6px;padding:5px 10px;margin:4px 0 6px;line-height:1.45}
 .axisNote{font-size:10.5px;color:var(--ink-3);margin:2px 0}
 details.motif{border:1px solid var(--line);border-radius:8px;margin-top:8px}
-details.motif>summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;cursor:pointer;font-size:12.5px;list-style:none;color:var(--ink)}
+details.motif>summary{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;padding:7px 10px;cursor:pointer;font-size:12.5px;list-style:none;color:var(--ink)}
 details.motif>summary::-webkit-details-marker{display:none}
-details.motif>summary::before{content:'\25B8';color:var(--ink-3);font-size:11px;width:10px}
+details.motif>summary::before{content:'\25B8';color:var(--ink-3);font-size:11px;width:10px;line-height:22px}
+/* 2026-12-04 (viz_int website, user, layout A): line 1 = type, score vs random, clear; line 2 = partners, chips */
+.mhd{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}.mline1{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:14px;color:var(--ink)}.mline1>b{font-size:14px}.mline2{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}.badge.bigBadge{font-size:12.5px;padding:1px 8px}.mscore{font-size:13.5px}.mscore b{font-family:var(--mono);font-size:14px}.mrandom{color:var(--ink-3);font-size:12px}.badge[data-verdict="clear"]{color:#1d5e2b;border-color:#8cc79a;background:#ebf6ee;font-weight:600}.badge[data-verdict="not clear"]{color:var(--ink-3);border-style:dashed}.info .chip{height:20px;padding:0 9px;border:1px solid var(--line-2);border-radius:10px;color:var(--ink-2);font:500 11.5px/18px var(--sans);display:inline-flex;align-items:center}.info:hover .chip,.info:focus .chip{border-color:var(--ink-3);color:var(--ink)}.mline2{position:relative}.info.infoR{position:static}.info.infoR .infoPop{left:0;top:calc(100% + 4px)}.infoPop code{font-size:11px;word-break:break-all}.elmNote{color:var(--ink-3);font-size:11.5px}.detLine{display:block}.detLine+.detLine{margin-top:4px}
 details.motif[open]>summary::before{content:'\25BE'}
 details.motif>summary b{font-family:var(--mono)}
 .mbody{padding:4px 10px 10px}
@@ -307,6 +309,10 @@ function litResidues() {
 // "?" info tip (2026-10-10, user: a ? per section instead of one "How to read" block): hover / focus shows it, click pins it
 const info = text => { const w = el('span', { class: 'info', tabindex: 0, role: 'button', 'aria-label': 'What is this?',
   on: { click: ev => { ev.preventDefault(); ev.stopPropagation(); w.classList.toggle('pinned'); } } }, el('span', { class: 'q' }, '?'), el('span', { class: 'infoPop', role: 'tooltip' }, text)); return w; };
+// a chip that opens the same pop-up as "?" (2026-12-04, layout A); a click on a link inside follows it
+const chipTip = (label, chipAttrs, chipKids, popKids) => { const w = el('span', { class: 'info infoR', tabindex: 0, role: 'button', 'aria-label': label,
+  on: { click: ev => { ev.stopPropagation(); if (ev.target.closest('a')) return; ev.preventDefault(); w.classList.toggle('pinned'); } } },
+  el('span', { class: 'chip', ...chipAttrs }, ...chipKids), el('span', { class: 'infoPop', role: 'tooltip' }, ...popKids)); return w; };
 // display name of a motif id: "M1" -> "Motif 1" (2026-10-12, user's PI: "M1 is not obvious"); data ids stay M1
 const motifLabel = id => { const m = /^M(\d+)$/.exec(id); return m ? `Motif ${m[1]}` : id; };
 // the motif's significance: its strongest element's BH q against letter shuffles (2026-10-12, with the bits' rank)
@@ -609,25 +615,49 @@ function motifPanel(fi, m) {
   // 2026-12-03 (viz_int website, user: busy interfaces too wordy): the row keeps partners, bits and the badges; bait
   // residues, paralog families, q and the disordered counts moved into hover text (their data-* attributes stay)
   const mq = motifQ(e, m);
-  det.append(el('summary', {}, el('b', {}, motifLabel(m.id)),
-    el('span', { class: 'mmeta', 'data-paralogs': m.paralogs ? m.paralogs.n_partners_with_paralog : null, 'data-motif-q': mq,
-      title: [`${n1(m.positions.length, 'bait residue')} · ${n1(m.carriers.length, 'partner')}`,
-        m.paralogs ? `${n1(m.paralogs.n_families, 'paralog family').replace('familys', 'families')}; ${m.paralogs.n_partners_with_paralog} with a paralog here (largest family: ${m.paralogs.largest_family}). Related = at least 40 % identical over the shorter chain. Information only — every partner counts once.` : null,
-        mq !== null ? `q ${mq.toPrecision(1)}: the motif's significance (its strongest element against letter shuffles, Benjamini–Hochberg)` : null].filter(Boolean).join('\n') },
-      n1(m.carriers.length, 'partner')),
-    m.kind ? el('span', { class: 'badge', 'data-kind': m.kind.label, 'data-kind-description': m.kind.description || null,
-      title: kindTitle(m.kind) }, KIND_TEXT[m.kind.label] + (m.kind.description ? ` · ${m.kind.description}` : '')) : null, info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C. "antiparallel" = its partners run against the bait; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. Score and clear come from the partner-side profile: ' + PROFILE_TIP),
-    m.profile ? el('span', { class: 'mmeta', 'data-score': m.profile.score, 'data-clear': m.profile.clear ? 1 : 0, 'data-p-scrambled': m.profile.p,
-      title: PROFILE_TIP + `\nThis motif: score ${m.profile.score.toFixed(2)}; scrambled versions ${m.profile.scrambled_mean !== null ? m.profile.scrambled_mean.toFixed(2) : '—'} on average; p ${m.profile.p.toPrecision(2)}.` },
-      `· score ${m.profile.score.toFixed(2)}`) : null,
-    m.profile ? el('span', { class: 'badge', 'data-verdict': m.profile.clear ? 'clear' : 'not clear', title: PROFILE_TIP }, m.profile.clear ? 'clear' : 'not clear') : null,
-    m.paralogs && m.paralogs.n_families === 1 && m.carriers.length > 1 ? el('span', { class: 'badge', 'data-one-family': 1,
-      title: 'every partner of this motif belongs to one paralog family: a high score can come from shared ancestry' }, 'one family') : null,
-    alBase.flipped ? el('span', { class: 'badge', 'data-flipped': 1, title: 'its partners run against the bait (C→N along it); shown N→C' }, 'antiparallel') : null,
-    m.bipartite ? el('span', { class: 'badge', title: 'two elements of this motif are carried together at a linker distance (bipartite)' }, 'bipartite') : null,
-    ...m.linked_by.map(l => el('span', { class: 'badge', title: l === 'carriers' ? 'elements joined because the same partners carry them beyond chance'
-      : l === 'same_partners' ? 'parts joined because exactly the same partners carry them (too few partners for the chance test)'
-      : 'elements joined because they share bait residues with similar preferred amino acids (BLOSUM62 ≥ 1)' }, `linked by ${l}`)), cxBtn(`view ${f.id}_${m.id}; select ${f.id}_${m.id}`)));
+  // 2026-12-04 (viz_int website, user, layout A): line 1 = what the motif is and how good it is (type, score vs random,
+  // clear, one family); line 2 = partners, an "ELM" chip (the block above the logo is gone) and a "details" chip that
+  // explains antiparallel / bipartite / linked-by in plain words. data-* attributes kept.
+  const cands = m.candidates || [], c0 = cands[0];
+  const domainText = c => c.domain === 'supported' ? 'The bait has the domain ELM lists for this class'
+    : c.domain === 'not found' ? '⚠ The bait LACKS the domain ELM lists for this class — treat with caution'
+    : 'No domain annotation to compare (--bait-domains)';
+  const elmChip = c0 ? chipTip(`Known motif class: ${c0.name.trim()}`, { 'data-candidate': c0.elm, 'data-tier': c0.tier, 'data-domain': c0.domain },
+    [c0.domain === 'not found' ? el('span', { class: 'kmWarn', 'aria-label': 'bait lacks its domain' }, '⚠ ') : null, `ELM: ${c0.name.trim()}`],
+    [extA(elmHref(c0.elm), `${c0.name.trim()} (${c0.elm}) ↗`, { 'data-elm-link': c0.elm }), ` — ${c0.tier} match (ELM, known motif classes).`, el('br'),
+      `${c0.n_partners_matched} of ${m.carriers.length} partners match its pattern; ≈${c0.expected} expected by chance (p ${c0.p.toPrecision(2)}). ${domainText(c0)}.`,
+      ...(c0.regex ? [el('br'), 'Pattern ', el('code', { 'data-elm-regex': 1 }, c0.regex), `: ${alBase.carriers.filter(c => (c0.matches || {})[c.id]).length} of ${alBase.carriers.length} partners match it (shaded in the carrier table).`] : []),
+      ...(cands.length > 1 && cands[1].name.trim() !== c0.name.trim() ? [el('br'), 'Also: ', extA(elmHref(cands[1].elm), `${cands[1].name.trim()} (${cands[1].elm}) ↗`), ` — ${cands[1].tier}, ${cands[1].n_partners_matched} of ${m.carriers.length} partners.`] : []),
+      el('br'), el('span', { class: 'elmNote' }, 'Likely = at least 5 partners and p ≤ 1e-6; possible = weaker. A suggestion from the partners\' sequences, not a call.')]) : null;
+  const details = [];
+  if (m.linked_by.length) details.push(`Built from ${m.elements.length} pieces, joined because ${m.linked_by.map(l => l === 'carriers'
+    ? 'the same partners carry them more often than chance' : l === 'same_partners' ? 'exactly the same partners carry them (too few partners for the chance test)'
+    : 'their partners prefer similar amino acids where the pieces share bait residues').join(', and ')}.`);
+  if (m.bipartite) details.push('Bipartite: two pieces are carried together by the same partners, a set distance apart along them.');
+  if (alBase.flipped) details.push('Antiparallel: the partners run in the opposite direction along the bait (C→N); the logo and rows are shown N→C.');
+  const detChip = details.length ? chipTip('Technical details of this motif', { 'data-details': 1, 'data-flipped': alBase.flipped ? 1 : null,
+    'data-bipartite': m.bipartite ? 1 : null, 'data-linked-by': m.linked_by.join(',') || null }, ['details'],
+    details.map(d => el('span', { class: 'detLine' }, d))) : null;
+  det.append(el('summary', {}, el('span', { class: 'mhd' },
+    el('span', { class: 'mline1' }, el('b', {}, motifLabel(m.id)),
+      m.kind ? el('span', { class: 'badge bigBadge', 'data-kind': m.kind.label, 'data-kind-description': m.kind.description || null,
+        title: kindTitle(m.kind) }, KIND_TEXT[m.kind.label] + (m.kind.description ? ` · ${m.kind.description}` : '')) : null,
+      m.profile ? el('span', { class: 'mscore', 'data-score': m.profile.score, 'data-clear': m.profile.clear ? 1 : 0, 'data-p-scrambled': m.profile.p,
+        title: PROFILE_TIP + `\nThis motif: score ${m.profile.score.toFixed(2)}; scrambled versions ${m.profile.scrambled_mean !== null ? m.profile.scrambled_mean.toFixed(2) : '—'} on average; p ${m.profile.p.toPrecision(2)}.` },
+        'score ', el('b', {}, m.profile.score.toFixed(2)),
+        m.profile.scrambled_mean !== null ? el('span', { class: 'mrandom', 'data-random': m.profile.scrambled_mean,
+          title: 'Random = average score of 100 versions of this motif with each partner\'s letters shuffled; a real motif should score well above it. Clear = beats its shuffled versions after correcting for testing all motifs.' },
+          ` (random ${m.profile.scrambled_mean.toFixed(2)})`) : null) : null,
+      m.profile ? el('span', { class: 'badge bigBadge', 'data-verdict': m.profile.clear ? 'clear' : 'not clear', title: PROFILE_TIP }, m.profile.clear ? 'clear' : 'not clear') : null,
+      m.paralogs && m.paralogs.n_families === 1 && m.carriers.length > 1 ? el('span', { class: 'badge', 'data-one-family': 1,
+        title: 'every partner of this motif belongs to one paralog family: a high score can come from shared ancestry' }, 'one family') : null),
+    el('span', { class: 'mline2' },
+      el('span', { class: 'mmeta', 'data-paralogs': m.paralogs ? m.paralogs.n_partners_with_paralog : null, 'data-motif-q': mq,
+        title: [`${n1(m.positions.length, 'bait residue')} · ${n1(m.carriers.length, 'partner')}`,
+          m.paralogs ? `${n1(m.paralogs.n_families, 'paralog family').replace('familys', 'families')}; ${m.paralogs.n_partners_with_paralog} with a paralog here (largest family: ${m.paralogs.largest_family}). Related = at least 40 % identical over the shorter chain. Information only — every partner counts once.` : null,
+          mq !== null ? `q ${mq.toPrecision(1)}: the motif's significance (its strongest element against letter shuffles, Benjamini–Hochberg)` : null].filter(Boolean).join('\n') },
+        n1(m.carriers.length, 'partner'), info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. Score and clear come from the partner-side profile: ' + PROFILE_TIP + ' The consensus is shown only for clear motifs. ' + KIND_TIP)),
+      elmChip, detChip, cxBtn(`view ${f.id}_${m.id}; select ${f.id}_${m.id}`)))));
   const body = el('div', { class: 'mbody' }); det.append(body);
   const st = { table: false, lastCarrier: null, sub: null };
   // paralog families (m.paralogs, 2026-12-02; information only): carriers ordered so a family sits together
@@ -698,27 +728,8 @@ function motifPanel(fi, m) {
       g.append(sv('text', { x: x + PCOL_W / 2, y: yOff, 'text-anchor': 'middle', 'font-size': c.offset === 0 ? 9 : 8.5, 'font-weight': c.offset === 0 ? 700 : 400, fill: '#7c828b', style: 'font-family:var(--mono)' }, c.offset > 0 ? `+${c.offset}` : c.offset));
       g.append(sv('rect', { x, y: 0, width: PCOL_W, height, fill: 'transparent' })); svg.append(g); });
     // known ELM class the partners match beyond chance, centred just above the logo (website-identical; 2026-10-12)
-    const cands = m.candidates || [], elmHits = (cands[0] && cands[0].matches) || {};
-    if (cands.length) {
-      const c0 = cands[0], why = c => `${c.tier}: ${c.name.trim()} (${c.elm}) — ${c.n_partners_matched} of ${m.carriers.length} partners match its ELM pattern, ≈${c.expected} expected by chance (p ${c.p.toPrecision(2)}); ` +
-        (c.domain === 'supported' ? 'the bait has the domain ELM lists for this class'
-          : c.domain === 'not found' ? 'the bait LACKS the domain ELM lists for this class — treat with caution'
-          : 'no domain annotation to compare (--bait-domains)');
-      // option C (2026-10-12, user): the badge links to the ELM class page, its pattern sits next to it, and the carrier
-      // table marks the carriers whose sequence matches it
-      const nHit = al.carriers.filter(c => elmHits[c.id]).length;
-      body.append(el('div', { class: 'knownRow' },
-        el('a', { href: elmHref(c0.elm), target: '_blank', rel: 'noopener noreferrer', 'data-elm-link': c0.elm,
-          class: `kmBadge ${c0.tier === 'likely' ? 'kmLikely' : 'kmPossible'}`, 'data-candidate': c0.elm, 'data-tier': c0.tier,
-          'data-domain': c0.domain, title: cands.map(why).join('\n') },
-          c0.domain === 'not found' ? el('span', { class: 'kmWarn', 'aria-label': 'bait lacks its domain' }, '⚠') : null,
-          c0.name.trim(), el('span', { class: 'kmTier' }, c0.tier), el('span', { class: 'kmExt', 'aria-hidden': 'true' }, '↗')),
-        c0.regex ? el('span', { class: 'kmRegex', 'data-elm-regex': 1, title: `ELM pattern of ${c0.elm}; ${nHit} of ${al.carriers.length} carriers match it (shaded in the carrier table)` },
-          el('code', {}, c0.regex), ' ', el('span', { class: 'kmCount' }, `${nHit}/${al.carriers.length} carriers`)) : null,
-        cands.length > 1 && cands[1].name.trim() !== c0.name.trim()
-          ? extA(elmHref(cands[1].elm), `also ${cands[1].name.trim()}`, { class: 'kmAlso', title: `${cands[1].tier}: ${cands[1].name.trim()} (${cands[1].elm}) — ${cands[1].n_partners_matched} of ${m.carriers.length} partners${cands[1].regex ? `; pattern ${cands[1].regex}` : ''}` }) : null,
-        info('Known motif: an ELM class whose pattern the partners here match more often than shuffled versions of the same residues (likely = 5 or more partners and p ≤ 1e-6; possible = fewer). ⚠ = the bait lacks the domain ELM lists for it.')));
-    }
+    const elmHits = (c0 && c0.matches) || {};
+    // 2026-12-04 (layout A): the known-class block above the logo moved into the header's "ELM" chip (pop-up)
     const tab = el('div', { class: 'ptab' }, el('div', { class: 'prow' }, left, svg));
     // consensus centred just below the logo (2026-10-10, user); best example removed (user)
     if (cons && cons.length) tab.append(el('div', { class: 'consRow', 'data-motif-summary-line': 1 },
