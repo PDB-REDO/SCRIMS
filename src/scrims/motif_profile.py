@@ -25,6 +25,13 @@ Verdict
   N_SCRAMBLED scrambled versions: each partner's letters shuffled within its own row, every piece re-aligned and
   re-scored the same way; p = (1 + #scrambled >= real) / (1 + N_SCRAMBLED). `clear` = Benjamini-Hochberg at Q_CLEAR
   across ALL motifs of the run (mark_clear) -- a single screen here; the whole census for a proteome.
+  The BAR (2026-12-04, user: show the random background "B"): `scrambled_top` keeps the highest scrambled scores
+  (enough for any BH threshold <= Q_CLEAR); mark_clear sets `bar` = the score a motif had to exceed to be clear in this
+  run: with threshold t, clear <=> #scrambled >= score <= K = floor(t (1 + N) - 1), so bar = the (K+1)-th highest
+  scrambled score and "score > bar" <=> clear (proteome 0.13: t = 0.0297 = 3/101 -> the 3rd-highest). None when no
+  motif of the run is clear. The strict ">" holds at full precision; score and bar are stored rounded to 4 decimals,
+  so a clear motif can show score == bar (proteome 0.14: 2 of 13,641). Read "clear" from the flag, never by comparing
+  the stored numbers (user 2026-12-04, option A).
 
 Consensus
   Per column (held by >= max(2, 25 %) of the piece's rows): its top letter when >= 50 %; else the smallest set of 2,
@@ -294,7 +301,7 @@ def _bracket(top):
 
 
 def _score(pieces, letters=None, detail=False):
-    """(score, filled columns[, per piece (cols, letters, reversed, contacts, consensus)])."""
+    """(score, filled columns[, per piece (cols, letters, reversed, contacts, consensus, column tokens)])."""
     T = filled = 0.0
     out = []
     for pi, p in enumerate(pieces):
@@ -316,14 +323,16 @@ def _score(pieces, letters=None, detail=False):
         if detail:
             core = [j for j, t in enumerate(toks) if t not in ("-", "x")]
             cons = "".join(t if t != "-" else "x" for t in toks[core[0]:core[-1] + 1]) if core else None
-            out.append((cols, L, rev, F, cons))
+            out.append((cols, L, rev, F, cons, toks))
     s = T / filled / H_BG if filled else 0.0
     return (s, filled, out) if detail else (s, filled)
 
 
 def motif_profile(pieces, seed, n_scrambled=N_SCRAMBLED):
-    """The motif's profile: {score, p, n_scrambled, scrambled_mean, consensus, pieces: [{elements, contact_columns,
-    rows: [{id, lo, hi, reversed, aligned}]}]} or None without a piece of >= 2 rows. `clear` is set by mark_clear."""
+    """The motif's profile: {score, p, n_scrambled, scrambled_mean, scrambled_top, consensus, pieces:
+    [{elements, contact_columns, consensus_columns, rows: [{id, lo, hi, reversed, aligned}]}]} or None without a piece
+    of >= 2 rows.
+    `clear` and `bar` are set by mark_clear."""
     pieces = [p for p in pieces if len(p["rows"]) >= 2]
     if not pieces:
         return None
@@ -341,23 +350,31 @@ def motif_profile(pieces, seed, n_scrambled=N_SCRAMBLED):
             lp.append(L)
         null.append(_score(pieces, lp)[0])
     out_pieces = []
-    for p, (cols, L, rev, F, _) in zip(pieces, det):
+    for p, (cols, L, rev, F, _, toks) in zip(pieces, det):
         out_pieces.append({
             "elements": [int(e) for e in p["elements"]],
             "contact_columns": "".join("*" if any(F[k][i] for k, i in c.items()) else "." for c in cols),
+            # 2026-12-04: "*" = a column with a consensus letter (a DEFINING position; scrims.motif_conservation)
+            "consensus_columns": "".join("." if t in ("-", "x") else "*" for t in toks),
             "rows": [{"id": r["id"], "lo": r["lo"], "hi": r["hi"], "reversed": rev[k],
                       "aligned": "".join(L[k][c[k]] if k in c else "-" for c in cols)}
                      for k, r in enumerate(p["rows"])]})
-    cons = [c for *_, c in det if c]
+    cons = [d[4] for d in det if d[4]]
     return {"score": round(s, 4), "filled_columns": round(filled, 2),
             "p": (1 + sum(x >= s - 1e-12 for x in null)) / (1 + len(null)), "n_scrambled": len(null),
             "scrambled_mean": round(sum(null) / len(null), 4) if null else None,
+            "scrambled_top": [round(x, 4) for x in sorted(null, reverse=True)[:n_top(len(null))]],
             "consensus": " / ".join(cons) if cons else None, "pieces": out_pieces}
 
 
+def n_top(n_scrambled, q=Q_CLEAR):
+    """How many of the highest scrambled scores to keep: the bar's rank is at most floor(q (1 + N))."""
+    return max(1, math.floor(q * (1 + n_scrambled) + 1e-9))
+
+
 def mark_clear(profiles, q=Q_CLEAR):
-    """Benjamini-Hochberg across the given profiles (every motif of the run): sets `clear` on each; returns the p
-    threshold (0.0 when none passes)."""
+    """Benjamini-Hochberg across the given profiles (every motif of the run): sets `clear` and `bar` on each; returns
+    the p threshold (0.0 when none passes)."""
     ps = sorted(pr["p"] for pr in profiles if pr is not None)
     m = len(ps)
     k = max([i + 1 for i, p in enumerate(ps) if p <= q * (i + 1) / m] or [0])
@@ -365,4 +382,7 @@ def mark_clear(profiles, q=Q_CLEAR):
     for pr in profiles:
         if pr is not None:
             pr["clear"] = bool(k) and pr["p"] <= thr
+            K = math.floor(thr * (1 + pr.get("n_scrambled", N_SCRAMBLED)) - 1 + 1e-9) if k else -1
+            top = pr.get("scrambled_top") or []
+            pr["bar"] = top[K] if 0 <= K < len(top) else None
     return thr

@@ -100,15 +100,21 @@ def main(argv=None):
                      help="monomer table from `scrims monomers` (e.g. the AlphaFold DB proteome of the partners): "
                           "labels each motif linear / multipartite / mixed / domain-like; without it the label is 'not computed'")
     run.add_argument("--conservation", dest="conservation", type=str, default=None,
-                     help="per-residue conservation table (omicMSA JSD; needs --monomers): adds each motif's "
-                          "evolutionary conservation (score vs a same-state background, percentile)")
+                     help="per-residue vertebrate entropy track (omicMSA; viz_int p25_entropy_track.py): adds each "
+                          "motif's conservation per residue (partner rows and bait pocket)")
+    run.add_argument("--orthologs", dest="orthologs", type=str, default=None,
+                     help="protein_omicMSAs.tar.gz (with --conservation): also each clear motif's co-conservation, the "
+                          "share of vertebrate genomes keeping both the motif and the bait pocket (one archive pass)")
+    run.add_argument("--orthologs-cache", dest="orthologs_cache", type=str, default=None,
+                     help="folder for the genome residues extracted from --orthologs (reused across runs)")
     mono = sub.add_parser("monomers", help="build the monomer table once: DSSP over a folder of monomer models")
     mono.add_argument("model_dir", type=Path, help="folder of AF-<accession>-F1-model_v<N>.cif[.gz] files")
     mono.add_argument("-o", "--out", type=Path, required=True)
     mono.add_argument("--workers", type=int, default=8)
     mono.add_argument("--source", default="", help="provenance text stored with the table (e.g. the archive name)")
     for k, v in DEFAULTS.items():
-        if k in ("bait_chain", "source", "motif_engine", "foldseek_bin", "motif_ss", "bait_domains", "monomers", "conservation"):
+        if k in ("bait_chain", "source", "motif_engine", "foldseek_bin", "motif_ss", "bait_domains", "monomers", "conservation",
+                 "orthologs", "orthologs_cache"):
             continue
         if isinstance(v, bool):
             run.add_argument(f"--{k.replace('_', '-')}", dest=k,

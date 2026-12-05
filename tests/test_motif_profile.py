@@ -71,3 +71,35 @@ def test_clear_is_benjamini_hochberg_across_the_run():
     assert [pr["clear"] for pr in prs[:5]] == [True, True, True, False, False] and thr == 0.02
     prs = [{"p": 0.3}, {"p": 0.9}]
     assert mark_clear(prs) == 0.0 and not any(pr["clear"] for pr in prs)
+
+
+def test_bar_is_the_score_needed_to_be_clear():
+    """2026-12-04: `bar` = the (K+1)-th highest scrambled score, K = scrambled versions allowed to reach the score at
+    the run's BH threshold; "score > bar" must equal "clear" for every motif (stored values are rounded to 4 decimals,
+    so a clear motif may tie its bar)."""
+    rng = random.Random(3)
+    prs = []
+    for t in range(12):
+        same = 12 - t                                  # from fully shared to mostly random letters
+        rows = {f"p{k}": (10 * k + 1, "EFFDAPE" if k < same else "".join(rng.choice("ACDEFGHIKLMNPQRSTVWY")
+                                                                          for _ in range(7)), False) for k in range(12)}
+        prs.append(motif_profile(_motif(rows), f"bar{t}", 100))
+    assert all(len(pr["scrambled_top"]) == 5 and pr["scrambled_top"] == sorted(pr["scrambled_top"], reverse=True)
+               for pr in prs)
+    thr = mark_clear(prs)
+    assert thr > 0 and any(pr["clear"] for pr in prs) and not all(pr["clear"] for pr in prs)
+    for pr in prs:
+        assert pr["bar"] is not None and (pr["score"] >= pr["bar"] if pr["clear"] else pr["score"] <= pr["bar"])
+    prs = [{"p": 0.3, "score": 0.1, "scrambled_top": [0.2]}]
+    mark_clear(prs)
+    assert prs[0]["bar"] is None                       # nothing clear in the run -> no bar
+
+
+def test_consensus_columns_mark_the_defining_positions():
+    rng = random.Random(2)
+    rows = {f"p{k}": (10 * k + 1, "L" + rng.choice("ACDEFGHIKMNPQRSTVWY") + "DLS", False) for k in range(10)}
+    pr = motif_profile(_motif(rows), "t4", 20)
+    pc = pr["pieces"][0]
+    assert len(pc["consensus_columns"]) == len(pc["rows"][0]["aligned"])
+    marked = "".join(a for a, m in zip(pc["rows"][0]["aligned"], pc["consensus_columns"]) if m == "*")
+    assert marked == "LDLS" and pr["consensus"] == "LxDLS"

@@ -87,10 +87,14 @@ DEFAULTS = dict(
     # per motif, linear / mixed / domain-like from the partners' MONOMER models (scrims.disorder): a table built once
     # by `scrims monomers` (e.g. from the AlphaFold DB proteome archive); None = the label is "not computed"
     monomers=None,
-    # per motif, evolutionary conservation of the partner stretches (scrims.motif_conservation, 2026-12-02): a
-    # per-residue conservation table (omicMSA Jensen-Shannon divergence, built by viz_int's
-    # p20_omic_conservation.py); needs `monomers` too. None = no conservation field. Annotation only.
+    # per motif, conservation across vertebrates (scrims.motif_conservation, redesigned 2026-12-04): the per-residue
+    # entropy track (built by viz_int's p25_entropy_track.py) -> per-residue values of the partner rows and the bait
+    # pocket; with `orthologs` (protein_omicMSAs.tar.gz) also each clear motif's co-conservation (motif and pocket kept
+    # in the same genome). None = no conservation field. Annotation only.
     conservation=None,
+    orthologs=None,
+    # where the genome residues extracted from `orthologs` are kept (reused across runs); None = a temporary folder
+    orthologs_cache=None,
     # per motif, the partner-side profile (scrims.motif_profile, 2026-12-04): anchored alignment, 0-1 score, clear /
     # not clear against this many scrambled versions (BH across the run's motifs), consensus of clear motifs
     motif_n_scrambled=100,
@@ -384,7 +388,8 @@ def analyze(screen_dir, **overrides) -> Result:
             identities = _identities(screen_dir, bait, cif_of)
             if motifs:
                 _annotate_motifs(motifs, int_seq, p["monomers"], p["conservation"], seed=screen_dir.name,
-                                 n_scrambled=p["motif_n_scrambled"])
+                                 n_scrambled=p["motif_n_scrambled"], bait_seq=bait.get("sequence"),
+                                 orthologs=p["orthologs"], orthologs_cache=p["orthologs_cache"])
     elif binder_preds:
         with tempfile.TemporaryDirectory() as tmp:
             cif_of = {pr: readers.model_cif(screen_dir, pr, tmp) for pr in binder_preds}
@@ -403,15 +408,15 @@ def analyze(screen_dir, **overrides) -> Result:
                   int_seq=int_seq, rmsf=rmsf, identities=identities)
 
 
-def _annotate_motifs(motifs, int_seq, monomers, conservation=None, seed="", n_scrambled=100):
+def _annotate_motifs(motifs, int_seq, monomers, conservation=None, seed="", n_scrambled=100, bait_seq=None,
+                     orthologs=None, orthologs_cache=None):
     """Per engine motif (2026-12-02), annotation only -- never used by the statistics:
     `kind`      linear / multipartite / mixed / domain-like from each partner's monomer model (scrims.disorder);
     `profile`   the partner-side profile: anchored alignment, score, clear / not clear, consensus (scrims.motif_profile;
                 `clear` = BH across every motif of this run);
     `paralogs`  which of its partners are related (scrims.paralogs);
-    `conservation` (when a conservation table and the monomer table are given) evolutionary conservation of the
-                partner stretches (scrims.motif_conservation); the reference leaves out this screen's motif stretches."""
-    import hashlib
+    `conservation` (when the entropy track is given) conservation across vertebrates (scrims.motif_conservation):
+                per-residue values; with `orthologs`, each clear motif's co-conservation (after `clear` is set)."""
     from scrims.disorder import MonomerTable, classify_motif, partner_sequence
     from scrims.motif_profile import mark_clear, motif_pieces, motif_profile
     from scrims.paralogs import Identities, paralog_summary
@@ -420,12 +425,8 @@ def _annotate_motifs(motifs, int_seq, monomers, conservation=None, seed="", n_sc
     one = {pr: {r: aa1(n) for r, n in s.items()} for pr, s in int_seq.items()}
     full = {pr: partner_sequence(s) for pr, s in one.items()}
     ident = Identities({pr: "".join(s[k] for k in sorted(s)) for pr, s in one.items()})
-    cons = None
-    if conservation and table is not None:
-        from scrims.motif_conservation import ConservationTable
-        cons = ConservationTable(conservation)
     seqs = {pr: s for pr, s in full.items() if s}
-    known, todo, profiles = {}, [], []
+    todo, profiles = [], []
     for iface, r in (motifs.get("ifaces") or {}).items():
         if not r:
             continue
@@ -441,19 +442,24 @@ def _annotate_motifs(motifs, int_seq, monomers, conservation=None, seed="", n_sc
             pieces = motif_pieces(els, m, touching, lambda c, x: one.get(c, {}).get(x))
             m["profile"] = motif_profile(pieces, f"{seed}|{iface}|{m['id']}", n_scrambled)
             profiles.append(m["profile"])
-            if cons is not None:
-                todo.append((m, touching))
-                for c, tch in touching.items():
-                    res = sorted({int(x) for rs in tch.values() for x in rs})
-                    if res and seqs.get(c):
-                        known.setdefault(hashlib.sha1(seqs[c].encode()).hexdigest(), set()).update(
-                            range(res[0] - 1, res[-1]))
+            todo.append(m)
     mark_clear(profiles)
-    if cons is not None:                                  # second pass: the reference leaves out every motif stretch
-        from scrims.motif_conservation import motif_conservation
-        for m, touching in todo:
-            m["conservation"] = motif_conservation({"carriers": m["carriers"], "touching": touching}, seqs, cons,
-                                                   table, known)
+    if conservation:                                      # after mark_clear: co-conservation needs `clear`
+        import tempfile
+        from scrims.motif_conservation import EntropyTable, GenomeStore, extract, motif_conservation, needed_positions
+        ent = EntropyTable(conservation)
+        with tempfile.TemporaryDirectory() as tmp:
+            store = None
+            if orthologs:
+                needed = {}
+                for m in todo:
+                    for u, ps in needed_positions(m, seqs, bait_seq, ent).items():
+                        needed.setdefault(u, set()).update(ps)
+                gdir = orthologs_cache or tmp
+                extract(orthologs, needed, gdir)
+                store = GenomeStore(gdir)
+            for m in todo:
+                m["conservation"] = motif_conservation(m, seqs, bait_seq, ent, store)
 
 
 def _identities(screen_dir, bait, cif_of):

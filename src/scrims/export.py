@@ -38,8 +38,9 @@ Schema "scrims/1" (top-level keys):
                            models, scrims.disorder; paralogs = which partners are related, scrims.paralogs;
                            profile = anchored partner-side alignment, 0-1 score, clear (BH across the run's
                            motifs against scrambled versions) and consensus, scrims.motif_profile;
-                           conservation = evolutionary conservation of the partner stretches,
-                           scrims.motif_conservation, with --conservation)
+                           conservation = vertebrate conservation, scrims.motif_conservation (2026-12-04):
+                           per-residue entropy of the partner rows and the bait pocket, and the co-conservation
+                           of motif and pocket in the same genome, with --conservation [--orthologs])
                           motif_relations: [{a, b, relation, shared_positions, n_shared_partners,
                                              exclusive, q_dep, status}],
                           bipartite, alternative, control: {false_elements, false_columns},
@@ -236,8 +237,11 @@ def write_tables(doc, outdir):
             names = [label(next((p["identity"] for p in i["partners"] or [] if p["id"] == c), None), c)
                      for c in mo["carriers"]]
             # 2026-12-04: score, clear and consensus from the partner-side profile (scrims.motif_profile); the consensus
-            # only for clear motifs
+            # only for clear motifs; score_random = mean score of the scrambled versions, score_bar = the score needed to
+            # be clear in this run (clear <=> score > score_bar); co_conservation_vertebrates = share of vertebrate
+            # genomes keeping both the motif and the bait pocket, mean over partners (scrims.motif_conservation)
             kd, pg, pf = mo.get("kind") or {}, mo.get("paralogs") or {}, mo.get("profile") or {}
+            cv = mo.get("conservation") or {}
             rows.append([i["id"], i["significant"], mo["id"], ";".join(map(str, mo["positions"])),
                          len(mo["carriers"]), kd.get("label", ""), kd.get("description") or "",
                          ";".join(f"{k}:{v}" for k, v in (kd.get("partner_classes") or {}).items()),
@@ -245,8 +249,11 @@ def write_tables(doc, outdir):
                          pg.get("n_partners_with_paralog", ""), pg.get("largest_family", ""),
                          pg.get("n_families") == 1 if pg else "",
                          ",".join(mo["linked_by"]), mo["bipartite"],
-                         pf.get("score", ""), pf.get("p", ""), pf.get("clear", ""),
+                         pf.get("score", ""), "" if pf.get("scrambled_mean") is None else pf["scrambled_mean"],
+                         "" if pf.get("bar") is None else pf["bar"], pf.get("p", ""), pf.get("clear", ""),
                          (pf.get("consensus") or "") if pf.get("clear") else "",
+                         "" if cv.get("co_conservation") is None else cv["co_conservation"],
+                         cv.get("n_partners", "") if cv else "", cv.get("n_too_few", "") if cv else "",
                          min((m["elements"][k]["q"] for k in mo["elements"] if m["elements"][k]["q"] is not None), default=""),
                          "antiparallel" if al.get("flipped") else "",
                          ";".join(f"{c['elm']} ({c['tier']}, {c['n_partners_matched']}/{len(mo['carriers'])} partners, p={c['p']:.2g}, "
@@ -255,7 +262,8 @@ def write_tables(doc, outdir):
     tsv("motifs.tsv", ["interface", "interface_significant", "motif", "bait_residues", "n_partners", "kind",
                        "kind_description", "partner_classes", "n_partners_with_data", "n_families",
                        "n_partners_with_paralog", "largest_family", "one_family", "linked_by", "bipartite", "score",
-                       "p_scrambled", "clear", "consensus", "element_q_min", "orientation",
+                       "score_random", "score_bar", "p_scrambled", "clear", "consensus",
+                       "co_conservation_vertebrates", "n_partners_co_conservation", "n_partners_too_few_orthologs", "element_q_min", "orientation",
                        "known_class", "carriers"], rows)
 
 

@@ -1,66 +1,120 @@
-"""Per-motif evolutionary conservation (scrims.motif_conservation, 2026-12-02): same-state score and percentile of a
-partner stretch against its own protein, and the motif summary (medians over partners). Synthetic tracks."""
+"""Motif conservation (scrims.motif_conservation, redesigned 2026-12-04): per-residue entropy with the coverage rule,
+defining positions from the profile, co-conservation of motif and pocket per vertebrate genome, extraction from the
+ortholog archive. Synthetic data."""
 import hashlib
+import io
+import json
+import tarfile
 
 import numpy as np
 
-from scrims.motif_conservation import motif_conservation, stretch_scores
+from scrims.motif_conservation import (EntropyTable, GenomeStore, _kept, co_conservation, defining_positions,
+                                       extract, motif_conservation, residue_value)
+from scrims.motif_profile import SIMILAR
+
+BAIT = "MKVLAAWEDS" * 3                                       # 30 residues; pocket = 3, 7, 8
+PART = "GGGPLDLSGGGG"                                         # motif PLDLS at 4-8
+VERT = "Danio:Cyprinidae:Cypriniformes:Actinopteri:Chordata"
+TUNI = "Ciona:Cionidae:Phlebobranchia:Ascidiacea:Chordata"   # a tunicate: not a vertebrate
 
 
-def _protein(L=200, stretch=(101, 110), conserved=0.9, dis_bg=0.3, ord_bg=0.7):
-    """Residues 1-100 ordered (JSD ord_bg), 101-200 disordered (JSD dis_bg) with a conserved motif stretch."""
-    j = np.r_[np.full(100, ord_bg), np.full(L - 100, dis_bg)].astype(float)
-    j[stretch[0] - 1:stretch[1]] = conserved
-    dis = np.r_[np.zeros(100, bool), np.ones(L - 100, bool)]
-    return j, dis
+def _track(tmp, seqs):
+    d = tmp / "tracks"; d.mkdir()
+    (d / "meta.json").write_text(json.dumps({"source": "test archive; x"}))
+    lines = ["uniprot\tlength\tsha1\tn_rows\tn_rows_dropped"]
+    for u, (seq, ent, cov) in seqs.items():
+        np.savez_compressed(d / f"{u}.npz", query=np.array(seq), entropy=np.array(ent, "f4"),
+                            coverage=np.array(cov, "f4"), n_rows=np.int32(10))
+        lines.append(f"{u}\t{len(seq)}\t{hashlib.sha1(seq.encode()).hexdigest()}\t10\t0")
+    (d / "index.tsv").write_text("\n".join(lines) + "\n")
+    return EntropyTable(d)
 
 
-def test_disordered_stretch_is_compared_with_disordered_background():
-    j, dis = _protein()
-    free = np.ones(200, bool); free[100:110] = False
-    s = stretch_scores(j, dis, 101, 110, free)
-    assert abs(s["stretch_jsd"] - 0.9) < 1e-9
-    assert abs(s["score"] - (0.9 - 0.3)) < 1e-9            # vs the disordered mean, not the whole protein (0.48)
-    assert s["percentile"] == 100.0                          # beats every disordered window
+def _store(tmp, prots):
+    d = tmp / "genomes"; d.mkdir()
+    for u, (pos, rows) in prots.items():
+        np.savez_compressed(d / f"{u}.npz", positions=np.array(pos, np.int32), acc=np.array(list(rows)),
+                            res=np.array(list(rows.values())))
+    return GenomeStore(d)
 
 
-def test_known_motif_stretches_are_left_out_of_the_reference():
-    j, dis = _protein()
-    j[150:160] = 0.95                                        # a second conserved motif in the same region
-    free = np.ones(200, bool); free[100:110] = False
-    with_other = stretch_scores(j, dis, 101, 110, free)["score"]
-    free[150:160] = False                                    # leave it out, as a known motif stretch
-    without = stretch_scores(j, dis, 101, 110, free)["score"]
-    assert without > with_other and abs(without - 0.6) < 1e-9
+def test_residue_value_needs_half_the_genomes():
+    t = {"entropy": np.array([1.0, 0.8, np.nan]), "coverage": np.array([0.9, 0.4, 0.0])}
+    assert residue_value(t, 1) == 1.0 and residue_value(t, 2) is None and residue_value(t, 3) is None
+    assert residue_value(t, 4) is None and residue_value(None, 1) is None
 
 
-def test_mostly_unscored_stretch_gives_no_value():
-    j, dis = _protein()
-    j[100:106] = np.nan                                      # 6 of 10 residues unscored
-    free = np.ones(200, bool); free[100:110] = False
-    assert stretch_scores(j, dis, 101, 110, free) is None
+def test_defining_positions_follow_the_consensus_columns_and_reversed_rows():
+    pf = {"pieces": [{"consensus_columns": ".**.*",
+                      "rows": [{"id": "a", "lo": 4, "hi": 8, "reversed": False, "aligned": "PLDLS"},
+                               {"id": "b", "lo": 20, "hi": 23, "reversed": True, "aligned": "-LDLS"}]}]}
+    assert defining_positions(pf) == {"a": [5, 6, 8], "b": [20, 22, 23]}        # b read C->N: L23 D22 L21 S20
 
 
-class _Table:
-    def __init__(self, seq, j, dis):
-        self.seq, self.j, self.dis = seq, j, dis
-        self.source = "test"
+def test_co_conservation_counts_genomes_where_motif_and_pocket_are_both_kept(tmp_path):
+    ent = _track(tmp_path, {"B1": (BAIT, [1.0] * 30, [1.0] * 30), "P1": (PART, [1.0] * 12, [1.0] * 12)})
+    pocket, pos = [3, 7, 8], [4, 5, 6, 7, 8]                  # human: VWE / PLDLS
+    store = _store(tmp_path, {
+        "B1": (pocket, {"g1": "VWE", "g2": "IWD", "g3": "VWE", "g4": "VWE", "g5": "---", "g6": "VWE"}),
+        "P1": (pos, {"g1": "PLDLS", "g2": "PIDLT", "g3": "PLKLS", "g4": "-----", "g5": "PLDLS", "g6": "PL-LS"})})
+    v, n, few = co_conservation(BAIT, pocket, PART, pos, ent, store, SIMILAR)
+    # g1 both identical; g2 similar on both sides (I~V, D~E, I~L, T~S); g3 K for D -> lost; g4 / g5 region absent
+    # -> left out; g6 partial gap -> lost. 4 genomes counted, 2 kept.
+    assert (v, n, few) == (0.5, 4, False)
+    (tmp_path / "x").mkdir()
+    store2 = _store(tmp_path / "x", {
+        "B1": (pocket, {f"g{i}": "VWE" for i in range(6)}),
+        "P1": (pos, {"g0": "PLDLS", "g1": "PLDLS"})})         # partner orthologs in 2 of 6 genomes
+    assert co_conservation(BAIT, pocket, PART, pos, ent, store2, SIMILAR) == (None, 2, True)
+    assert co_conservation(BAIT, pocket, PART, [], ent, store, SIMILAR) == (None, 0, None)
 
-    def lookup(self, seq):                                   # conservation table and monomer table in one
-        if seq != self.seq:
-            return None
-        return {"masked": np.zeros(len(seq), bool), "mammals": self.j, "vertebrates": self.j,
-                "rsa25": np.where(self.dis, 0.9, 0.1)}
+
+def test_positions_without_a_residue_value_are_left_out_of_the_kept_test(tmp_path):
+    # bait residue 8 is covered by < 50 % of the genomes (no per-residue value): its gap must not make the pocket lost
+    cov = [1.0] * 30; cov[7] = 0.3
+    ent = _track(tmp_path, {"B1": (BAIT, [1.0] * 30, cov), "P1": (PART, [1.0] * 12, [1.0] * 12)})
+    pocket, pos = [3, 7, 8], [4, 5, 6, 7, 8]
+    store = _store(tmp_path, {"B1": (pocket, {"g1": "VW-", "g2": "VW-", "g3": "VKE"}),
+                              "P1": (pos, {"g1": "PLDLS", "g2": "PLDLS", "g3": "PLDLS"})})
+    assert co_conservation(BAIT, pocket, PART, pos, ent, store, SIMILAR) == (round(2 / 3, 4), 3, False)
+    assert co_conservation(BAIT, [8], PART, pos, ent, store, SIMILAR) == (None, 0, True)   # nothing covered
 
 
-def test_motif_summary_is_the_median_over_partners_with_data():
-    seq = "A" * 200
-    j, dis = _protein()
-    t = _Table(seq, j, dis)
-    motif = {"carriers": ["p1", "p2", "p3"],
-             "touching": {"p1": {"5": [101, 110]}, "p2": {"5": [101, 110]}, "p3": {"5": [101, 110]}}}
-    seqs = {"p1": seq, "p2": seq, "p3": "C" * 200}           # p3 has no table entry
-    known = {hashlib.sha1(seq.encode()).hexdigest(): set(range(100, 110))}
-    c = motif_conservation(motif, seqs, t, t, known)
-    assert c["mammals"]["n_partners"] == 2 and abs(c["mammals"]["score"] - 0.6) < 1e-9
-    assert c["partners"]["p3"]["mammals"] is None and set(c["partners"]) == {"p1", "p2", "p3"}
+def test_a_side_is_kept_when_90_percent_of_its_positions_are_kept(tmp_path):
+    # 10-residue pocket (bait 1-10 = MKVLAAWEDS): one change (M -> W) or one gap still kept, two changes lost;
+    # a 5-residue motif side needs all 5 (90 % of 5 rounds up to 5)
+    ent = _track(tmp_path, {"B1": (BAIT, [1.0] * 30, [1.0] * 30), "P1": (PART, [1.0] * 12, [1.0] * 12)})
+    pocket, pos = list(range(1, 11)), [4, 5, 6, 7, 8]
+    store = _store(tmp_path, {"B1": (pocket, {"g1": "WKVLAAWEDS", "g2": "WWVLAAWEDS", "g3": "MKVLAAWED-"}),
+                              "P1": (pos, {"g1": "PLDLS", "g2": "PLDLS", "g3": "PLDLS"})})
+    assert co_conservation(BAIT, pocket, PART, pos, ent, store, SIMILAR) == (round(2 / 3, 4), 3, False)
+    assert _kept("PLDLS", "PLKLS", SIMILAR) is False and _kept("PLDLS", "PIDLT", SIMILAR) is True
+
+
+def test_unclear_motif_gets_per_residue_values_only(tmp_path):
+    ent = _track(tmp_path, {"B1": (BAIT, [0.9] * 30, [1.0] * 30),
+                            "P1": (PART, [0.5, 0.5, 0.5, 1.0, 0.9, 1.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5], [0.3] + [1.0] * 11)})
+    prof = {"clear": False, "pieces": [{"consensus_columns": "*****",
+                                        "rows": [{"id": "p", "lo": 1, "hi": 5, "reversed": False, "aligned": "GGGPL"}]}]}
+    c = motif_conservation({"carriers": ["p", "q"], "positions": [3, 7], "profile": prof}, {"p": PART}, BAIT, ent,
+                           store=None)
+    assert c["co_conservation"] is None and c["n_partners"] == 0 and c["depth"] == "vertebrates"
+    assert c["partners"]["p"]["rows"][0]["entropy"] == [None, 0.5, 0.5, 1.0, 0.9]      # residue 1: coverage 0.3
+    assert c["pocket"] == {"positions": [3, 7], "entropy": [0.9, 0.9]}
+    assert c["partners"]["q"]["rows"] == []
+
+
+def test_extract_keeps_vertebrate_genomes_at_the_needed_positions(tmp_path):
+    a3m = "\n".join([">mask", "*" * 12, ">query", PART, f">GCA_1.1 {VERT}", "GGGPLDLSGGGG",
+                     f">GCA_2.1 {VERT}", "GGGPLaDLSGGGG",                 # lowercase insertion is dropped
+                     f">GCA_3.1 {TUNI}", "GGGAAAAAGGGG"]) + "\n"
+    buf = io.BytesIO(a3m.encode())
+    arch = tmp_path / "a.tar.gz"
+    with tarfile.open(arch, "w:gz") as t:
+        info = tarfile.TarInfo("protein_omicMSAs/alns/P1.a3m"); info.size = len(buf.getvalue())
+        t.addfile(info, buf)
+    assert extract(arch, {"P1": {4, 6}, "ZZ": {1}}, tmp_path / "g", workers=1) == {}
+    s = GenomeStore(tmp_path / "g")
+    assert s.at("P1", [4, 6]) == {"GCA_1.1": "PD", "GCA_2.1": "PD"} and s.at("ZZ", [1]) is None
+    assert extract(arch, {"P1": {4, 8}}, tmp_path / "g", workers=1) == {}       # a stored file without 8 is redone
+    assert GenomeStore(tmp_path / "g").at("P1", [4, 8]) == {"GCA_1.1": "PS", "GCA_2.1": "PS"}
