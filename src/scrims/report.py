@@ -107,6 +107,9 @@ details.motif>summary::-webkit-details-marker{display:none}
 details.motif>summary::before{content:'\25B8';color:var(--ink-3);font-size:11px;width:10px;line-height:22px}
 /* 2026-12-04 (viz_int website, user, layout A): line 1 = type, score vs random, clear; line 2 = partners, chips */
 .mhd{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}.mline1{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:14px;color:var(--ink)}.mline1>b{font-size:14px}.mline2{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}.badge.bigBadge{font-size:12.5px;padding:1px 8px}.mscore{font-size:13.5px}.mscore b{font-family:var(--mono);font-size:14px}.mrandom{color:var(--ink-3);font-size:12px}.badge[data-verdict="clear"]{color:#1d5e2b;border-color:#8cc79a;background:#ebf6ee;font-weight:600}.badge[data-verdict="not clear"]{color:var(--ink-3);border-style:dashed}.info .chip{height:20px;padding:0 9px;border:1px solid var(--line-2);border-radius:10px;color:var(--ink-2);font:500 11.5px/18px var(--sans);display:inline-flex;align-items:center}.info:hover .chip,.info:focus .chip{border-color:var(--ink-3);color:var(--ink)}.mline2{position:relative}.info.infoR{position:static}.info.infoR .infoPop{left:0;top:calc(100% + 4px)}.infoPop code{font-size:11px;word-break:break-all}.elmNote{color:var(--ink-3);font-size:11.5px}.detLine{display:block}.detLine+.detLine{margin-top:4px}
+.mcons{color:var(--ink-2)}.mcons b{font-family:var(--mono);color:var(--ink)}.ccons14{flex:none;width:44px;margin-left:8px;text-align:right;white-space:nowrap;color:#3d5a80;font:10px/1.4 var(--mono)}
+[data-ent]{box-shadow:inset 0 -3px 0 var(--ent)}[data-ent="hi"]{--ent:#1f7a4d}[data-ent="mid"]{--ent:#7fc29b}[data-ent="lo"]{--ent:#d8dde3}.cseg [data-ent]{padding-bottom:1px}
+.pocketRow{position:sticky;left:0;display:flex;align-items:center;gap:8px;margin:2px 0 6px;font-size:11.5px;color:var(--ink-2)}.pocketLabel{color:var(--ink-3);white-space:nowrap;flex:none}.pocketSeq{font:700 11px/1.6 var(--mono);color:#111418;letter-spacing:1px}.pocketSeq>span{display:inline-block;padding:0 1px 2px}.pJump{margin-left:7px}
 details.motif[open]>summary::before{content:'\25BE'}
 details.motif>summary b{font-family:var(--mono)}
 .mbody{padding:4px 10px 10px}
@@ -239,6 +242,14 @@ const KIND_TIP = 'From each partner\'s own monomer model (e.g. AlphaFold DB) wit
 const kindTitle = k => (k.partner_classes && Object.keys(k.partner_classes).length ? `${Object.entries(k.partner_classes).map(([c, n]) => `${n} ${c}`).join(', ')} (of ${k.n_partners_with_data} partners with monomer data)${k.description ? `; mostly ${k.description}` : ''}.\n` : '') + KIND_TIP;
 // the partner-side profile (2026-12-04, scrims.motif_profile)
 const PROFILE_TIP = 'Score 0–1: how uniform the aligned partner residues are, column by column, corrected for how many partners there are (more partners, more trustworthy), averaged over the filled columns; 1 = every position identical in a very deep profile. Clear = the motif beats scrambled versions of its own partners\' letters (100, re-aligned the same way; Benjamini–Hochberg across the motifs of this run). Scrambled letters score about 0.07.';
+// 2026-12-05: vertebrate conservation (scrims.motif_conservation) -- "Binding kept in N % of vertebrate genomes" per clear
+// motif; per-residue conservation (1 - normalised entropy) as a coloured bar under each residue of the partner rows and
+// the bait pocket (same design as the viz_int website, schema 0.14). Information only.
+const CONS14_TIP = 'Share of vertebrate genomes where at least 90 % of the motif\'s defining residues (the consensus positions, in each partner) and of the bait pocket (all motif positions) are identical or similar to human (BLOSUM62 ≥ 1; a gap counts as lost); mean over the partners. Clear motifs only. Residues that fewer than half the genomes have are left out. Larger pockets score somewhat lower. Information only — not used in any call or filter.';
+const ENT_TIP = 'Coloured bar under a residue = how conserved it is across vertebrates (1 − normalised entropy of the omicMSA column, Zhang et al., Science 2025): dark ≥ 0.9, mid 0.7–0.9, light < 0.7; no bar = fewer than half the genomes have a residue there.';
+const entClass = e => e === null || e === undefined ? null : e >= 0.9 ? 'hi' : e >= 0.7 ? 'mid' : 'lo';
+const cons14 = m => m.conservation && m.conservation.depth === 'vertebrates' && m.conservation.pocket ? m.conservation : null;
+const entOf = (c, id) => { const mp = new Map(); ((((c || {}).partners || {})[id] || {}).rows || []).forEach(r => r.entropy.forEach((e, i) => mp.set(r.lo + i, e))); return mp; };
 // every key weighs 1 in total, split over its items present; items: [letter, key] (key = partner id)
 function groupWeighted(items) {
   const members = new Map(); for (const [, g] of items) members.set(g, (members.get(g) || 0) + 1);
@@ -638,16 +649,26 @@ function motifPanel(fi, m) {
   const detChip = details.length ? chipTip('Technical details of this motif', { 'data-details': 1, 'data-flipped': alBase.flipped ? 1 : null,
     'data-bipartite': m.bipartite ? 1 : null, 'data-linked-by': m.linked_by.join(',') || null }, ['details'],
     details.map(d => el('span', { class: 'detLine' }, d))) : null;
+  const c14 = cons14(m), clear14 = !!(m.profile && m.profile.clear);
+  const consEl14 = c14 && clear14 ? el('span', { class: 'mcons', 'data-conservation': c14.co_conservation !== null ? 'kept' : c14.n_too_few > 0 ? 'too few' : 'none',
+    'data-co-conservation': c14.co_conservation, title: CONS14_TIP + '\n' + (c14.co_conservation !== null
+      ? `Mean over ${n1(c14.n_partners, 'partner')} with a value (of ${m.carriers.length}; ${c14.n_too_few} with too few orthologs).`
+      : `No partner has a value (of ${m.carriers.length}; ${c14.n_too_few} with too few orthologs; the others have no defining position).`) + `\nSource: ${c14.source}` },
+    ...(c14.co_conservation !== null ? ['Binding kept in ', el('b', {}, `${Math.round(c14.co_conservation * 100)} %`), ' of vertebrate genomes']
+      : [c14.n_too_few > 0 ? 'Conservation: too few vertebrate orthologs' : 'Conservation: no defining positions'])) : null;
   det.append(el('summary', {}, el('span', { class: 'mhd' },
     el('span', { class: 'mline1' }, el('b', {}, motifLabel(m.id)),
       m.kind ? el('span', { class: 'badge bigBadge', 'data-kind': m.kind.label, 'data-kind-description': m.kind.description || null,
         title: kindTitle(m.kind) }, KIND_TEXT[m.kind.label] + (m.kind.description ? ` · ${m.kind.description}` : '')) : null,
       m.profile ? el('span', { class: 'mscore', 'data-score': m.profile.score, 'data-clear': m.profile.clear ? 1 : 0, 'data-p-scrambled': m.profile.p,
-        title: PROFILE_TIP + `\nThis motif: score ${m.profile.score.toFixed(2)}; scrambled versions ${m.profile.scrambled_mean !== null ? m.profile.scrambled_mean.toFixed(2) : '—'} on average; p ${m.profile.p.toPrecision(2)}.` },
+        'data-bar': m.profile.bar != null ? m.profile.bar : null,
+        title: PROFILE_TIP + `\nThis motif: score ${m.profile.score.toFixed(2)}; scrambled versions ${m.profile.scrambled_mean !== null ? m.profile.scrambled_mean.toFixed(2) : '—'} on average${m.profile.bar != null ? `; bar ${m.profile.bar.toFixed(2)}` : ''}; p ${m.profile.p.toPrecision(2)}.` },
         'score ', el('b', {}, m.profile.score.toFixed(2)),
         m.profile.scrambled_mean !== null ? el('span', { class: 'mrandom', 'data-random': m.profile.scrambled_mean,
-          title: 'Random = average score of 100 versions of this motif with each partner\'s letters shuffled; a real motif should score well above it. Clear = beats its shuffled versions after correcting for testing all motifs.' },
-          ` (random ${m.profile.scrambled_mean.toFixed(2)})`) : null) : null,
+          title: 'Random = average score of 100 versions of this motif with each partner\'s letters shuffled; a real motif should score well above it. ' + (m.profile.bar != null
+            ? 'Bar = the score a motif must beat to be clear: a fixed rank among its shuffled versions (the 3rd-highest of 100 when the Benjamini–Hochberg cut-off across the motifs of this run is p 0.03; the same rank for every motif). Scores are rounded, so a clear motif can show the same number as its bar; clear comes from the test, not from the shown numbers.'
+            : 'Clear = beats its shuffled versions after correcting for testing all motifs.') },
+          ` (random ${m.profile.scrambled_mean.toFixed(2)}${m.profile.bar != null ? ` · bar ${m.profile.bar.toFixed(2)}` : ''})`) : null) : null,
       m.profile ? el('span', { class: 'badge bigBadge', 'data-verdict': m.profile.clear ? 'clear' : 'not clear', title: PROFILE_TIP }, m.profile.clear ? 'clear' : 'not clear') : null,
       m.paralogs && m.paralogs.n_families === 1 && m.carriers.length > 1 ? el('span', { class: 'badge', 'data-one-family': 1,
         title: 'every partner of this motif belongs to one paralog family: a high score can come from shared ancestry' }, 'one family') : null),
@@ -656,7 +677,8 @@ function motifPanel(fi, m) {
         title: [`${n1(m.positions.length, 'bait residue')} · ${n1(m.carriers.length, 'partner')}`,
           m.paralogs ? `${n1(m.paralogs.n_families, 'paralog family').replace('familys', 'families')}; ${m.paralogs.n_partners_with_paralog} with a paralog here (largest family: ${m.paralogs.largest_family}). Related = at least 40 % identical over the shorter chain. Information only — every partner counts once.` : null,
           mq !== null ? `q ${mq.toPrecision(1)}: the motif's significance (its strongest element against letter shuffles, Benjamini–Hochberg)` : null].filter(Boolean).join('\n') },
-        n1(m.carriers.length, 'partner'), info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. Score and clear come from the partner-side profile: ' + PROFILE_TIP + ' The consensus is shown only for clear motifs. ' + KIND_TIP)),
+        n1(m.carriers.length, 'partner'), info('The partner side of this motif: one row per partner, aligned so equivalent residues share a column, always read N→C; ← = a partner read the other way round. Classic logo = information in bits (every partner counts); evidence view = how many partners have a residue at each position. Score and clear come from the partner-side profile: ' + PROFILE_TIP + ' The consensus is shown only for clear motifs. ' + KIND_TIP + (c14 ? ' Conservation: ' + CONS14_TIP + ' ' + ENT_TIP : ''))),
+      consEl14,
       elmChip, detChip, cxBtn(`view ${f.id}_${m.id}; select ${f.id}_${m.id}`)))));
   const body = el('div', { class: 'mbody' }); det.append(body);
   const st = { table: false, lastCarrier: null, sub: null };
@@ -735,6 +757,14 @@ function motifPanel(fi, m) {
     if (cons && cons.length) tab.append(el('div', { class: 'consRow', 'data-motif-summary-line': 1 },
       el('span', { class: 'consBoxes', 'data-consensus': cons.map(t => t[1]).join('-'), title: `consensus ${cons.map(t => t[1]).join('-')}` },
         ...cons.slice(0, 24).map(t => consTok(t[1])), cons.length > 24 ? el('span', { class: 'cDot' }, '…') : null), info('Consensus: a box = residue shared by most partners; a split box = two or three similar residues; a dot = variable.')));
+    if (c14 && c14.pocket.positions.length) {
+      const pk = c14.pocket.positions.map((pos, i) => [pos, c14.pocket.entropy[i]]).sort((a, b) => a[0] - b[0]);
+      tab.append(el('div', { class: 'pocketRow', 'data-pocket': pk.length }, el('span', { class: 'pocketLabel' }, 'Bait pocket'),
+        el('span', { class: 'pocketSeq' }, ...pk.map(([pos, e], i) => { const aa = SEQ[pos - 1] || '?';
+          return el('span', { class: i > 0 && pos - pk[i - 1][0] > 1 ? 'pJump' : null, 'data-ent': entClass(e), 'data-pos': pos,
+            title: `${aa}${pos}: vertebrate conservation ${e != null ? e.toFixed(2) : '— (fewer than half the genomes have a residue here)'}` }, aa); })),
+        info('The bait residues of this motif, in sequence order (a gap = residues skipped). ' + ENT_TIP + ' The same bar is drawn under each partner\'s residues in the carrier table.')));
+    }
     tab.append(el('button', { type: 'button', class: 'tableToggle', 'aria-expanded': st.table ? 'true' : 'false', 'data-carrier-table-toggle': 1,
       on: { click: () => { st.table = !st.table; fill(); } } }, `${st.table ? '▾' : '▸'} Carriers (${shown.length})`));
     if (st.table) {
@@ -742,9 +772,12 @@ function motifPanel(fi, m) {
       rows.forEach(car => {
         const lo = car.residues[0], hi = car.residues[car.residues.length - 1], mres = new Set(car.residues), sq = seqs.get(car.id), seg = [];
         // the known class's matched stretch (ELM pattern) is shaded; the sequence widens to show all of it (option C, 2026-10-12)
-        const hit = elmHits[car.id], inHit = r => !!hit && r >= hit[0] && r <= hit[1];
+        const hit = elmHits[car.id], inHit = r => !!hit && r >= hit[0] && r <= hit[1], ent = entOf(c14, car.id);
         for (let r = hit ? Math.min(lo, hit[0]) : lo; r <= (hit ? Math.max(hi, hit[1]) : hi); r++) { const l = sq && sq.get(r), x = inHit(r) ? ' segElm' : '';
-          seg.push(l === undefined ? el('span', { class: 'segUnk' + x, title: `${r}: outside the partner's listed ranges` }, '·') : mres.has(r) ? el('b', { class: 'segM' + x }, l) : x ? el('span', { class: 'segElm' }, l) : l); }
+          const e = ent.get(r), ea = e != null ? { 'data-ent': entClass(e), title: `${r}: vertebrate conservation ${e.toFixed(2)}` } : {};
+          seg.push(l === undefined ? el('span', { class: 'segUnk' + x, title: `${r}: outside the partner's listed ranges` }, '·') : mres.has(r) ? el('b', { class: 'segM' + x, ...ea }, l)
+            : x || e != null ? el('span', { class: x ? 'segElm' : null, ...ea }, l) : l); }
+        const c14p = c14 ? (c14.partners || {})[car.id] : null;
         const gsz = famSize.get(fam(car)) || 1, uni = (idn(car.id) || {}).uniprot, on = carrierOn(car.id);
         const cells = al.columns.map(c => { if (c.kind === 'gap') return el('span', { class: 'cgap', style: { width: GAP_W + 'px' } });
           const l = (car.cells || {})[c.offset];
@@ -757,7 +790,12 @@ function motifPanel(fi, m) {
             gsz > 1 ? el('span', { class: 'cgrp', 'data-family': fam(car), title: `paralog family ${fam(car)}: ${gsz} related carriers (≥ 40 % identity); information only — each still counts once` }, fam(car)) : null,
             el('span', { class: 'carrow', title: car.dir === 1 ? 'read N→C (parallel)' : 'read backwards, C→N (antiparallel, flipped)' }, car.dir === 1 ? '→' : '←'),
             car.aligned ? null : el('span', { class: 'cun' }, 'not in logo'),
-            el('span', { class: 'crange' }, lo === hi ? lo : `${lo}–${hi}`)),
+            el('span', { class: 'crange' }, lo === hi ? lo : `${lo}–${hi}`),
+            c14 ? el('span', { class: 'ccons14', 'data-cons': car.id, 'data-co-conservation': c14p && c14p.co_conservation,
+              title: c14p && c14p.co_conservation != null ? `${nameOf(car.id)}: binding kept in ${Math.round(c14p.co_conservation * 100)} % of ${c14p.n_genomes} vertebrate genomes compared.\n${CONS14_TIP}`
+                : c14p && c14p.too_few ? `${nameOf(car.id)}: too few vertebrate genomes with orthologs of both proteins`
+                : clear14 ? `${nameOf(car.id)}: no defining position (no residue at the consensus columns)` : 'co-conservation is computed for clear motifs only' },
+              c14p && c14p.co_conservation != null ? `${Math.round(c14p.co_conservation * 100)} %` : c14p && c14p.too_few ? 'few' : '—') : null),
           el('div', { class: 'ccells' }, ...cells), el('div', { class: 'cseg' },
             hit ? el('span', { class: 'cElm', 'data-elm-hit': `${hit[0]}-${hit[1]}`, title: `matches the ${cands[0].name.trim()} pattern (${cands[0].elm}) at residues ${hit[0]}–${hit[1]} (shaded)` }, 'ELM') : null, ...seg)));
       });
